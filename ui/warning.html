@@ -1,0 +1,111 @@
+<!doctype html>
+<!--
+  PhishGuard — interstitial shown on a `block` verdict. Packaged extension page:
+  the background redirects the tab here with the verdict in the query string
+  (see platform/shared/warning.ts). 100% local — nothing leaves the device.
+
+  DRAFT (Phase 5.2): wording + friction are deliberate; the visual is minimal on
+  purpose (polish is Phase 6). The friction that matters: "return" is the big
+  primary action, "continue anyway" is a small link behind a second confirmation.
+-->
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Avertissement de sécurité — PhishGuard</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      font-family: system-ui, sans-serif;
+      margin: 0;
+      background: #7f1d1d;              /* red danger field — hard to miss */
+      color: #fff;
+      display: flex;
+      min-height: 100vh;
+      align-items: center;
+      justify-content: center;
+    }
+    main {
+      max-width: 640px;
+      padding: 2rem 2.5rem 2.5rem;
+      background: #991b1b;
+      border-radius: 10px;
+      margin: 1.5rem;
+    }
+    h1 { font-size: 1.6rem; margin: 0 0 .75rem; }
+    .reason { font-size: 1.1rem; line-height: 1.5; }
+    .detail { opacity: .8; font-size: .9rem; margin-top: .5rem; }
+    .url {
+      font-family: ui-monospace, monospace;
+      background: rgba(0,0,0,.3);
+      padding: .4rem .6rem;
+      border-radius: 6px;
+      word-break: break-all;
+      display: inline-block;
+      margin: .75rem 0 1.25rem;
+    }
+    /* PRIMARY action — big, obvious, the path of least resistance. */
+    .primary {
+      display: block;
+      width: 100%;
+      box-sizing: border-box;
+      font-size: 1.15rem;
+      font-weight: 600;
+      padding: .9rem 1rem;
+      border: 0;
+      border-radius: 8px;
+      background: #f8fafc;
+      color: #7f1d1d;
+      cursor: pointer;
+    }
+    .trust {
+      margin-top: 1rem;
+      background: transparent;
+      color: #fff;
+      border: 1px solid rgba(255,255,255,.5);
+      border-radius: 8px;
+      padding: .6rem 1rem;
+      font-size: .95rem;
+      cursor: pointer;
+    }
+    /* Escape hatch — deliberately small, low-contrast, secondary. */
+    .escape { margin-top: 1.75rem; font-size: .85rem; }
+    .escape a { color: rgba(255,255,255,.6); text-decoration: underline; cursor: pointer; }
+    .confirm { display: none; margin-top: .75rem; padding: .75rem; background: rgba(0,0,0,.25); border-radius: 6px; }
+    .confirm.show { display: block; }
+    .confirm button {
+      background: transparent; color: rgba(255,255,255,.75);
+      border: 1px solid rgba(255,255,255,.35); border-radius: 6px;
+      padding: .4rem .7rem; font-size: .8rem; cursor: pointer; margin-top: .5rem;
+    }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1 id="title">⚠️ Attention — site probablement dangereux</h1>
+    <p class="reason" id="reason"></p>
+    <p class="detail" id="detail"></p>
+
+    <div>Adresse bloquée :</div>
+    <!-- URL rendered as TEXT (never a clickable link) to avoid accidental clicks. -->
+    <span class="url" id="url"></span>
+
+    <button class="primary" id="back">← Revenir en sécurité</button>
+
+    <button class="trust" id="trust">Ajouter ce site à ma liste de confiance</button>
+
+    <p class="escape">
+      Je sais ce que je fais —
+      <a id="continue">continuer quand même</a>.
+      <span class="confirm" id="confirm">
+        Ce site peut voler vos identifiants ou vos données bancaires.
+        Continuer malgré le risque ?
+        <br /><button id="continue2">Oui, continuer vers ce site dangereux</button>
+      </span>
+    </p>
+  </main>
+
+  <script src="warning.js"></script>
+</body>
+</html>

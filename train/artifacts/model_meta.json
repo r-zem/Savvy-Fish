@@ -1,0 +1,1 @@
+{"feature_names": ["len_label", "num_tokens", "num_hyphens", "num_digits", "digit_ratio", "entropy", "vowel_ratio", "max_consonant_run", "is_idn", "subdomain_depth", "min_brand_distance", "min_brand_distance_norm", "skeleton_match", "brand_substring", "brand_in_subdomain", "has_affix", "has_lure", "bigram_loglik", "risky_tld"], "threshold": 0.9442156266472578, "n_features": 19}

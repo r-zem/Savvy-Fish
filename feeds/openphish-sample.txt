@@ -1,0 +1,5 @@
+# SAMPLE OpenPhish-style feed — SYNTHETIC entries for testing, not live URLs.
+# Real source (fetched in production): https://openphish.com/feed.txt
+https://boutiquelocale.fr/wp-content/paypal/login.php
+http://198.51.100.23/secure/login
+https://web-update-portal.online/auth/session/verify

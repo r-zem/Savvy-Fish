@@ -1,0 +1,20 @@
+<!doctype html>
+<!-- Standalone host page to eyeball the caution banner (ui/banner.js) without a
+     full extension. Open with query params, e.g.:
+       banner-demo.html?level=caution&reason=...&domain=example.com
+     `npm run ui:warning-preview -- "<caution-url>"` prints a ready URL. -->
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <title>PhishGuard — démo bannière</title>
+</head>
+<body style="margin:0;font-family:system-ui,sans-serif;padding:90px 24px;line-height:1.5">
+  <h1>Page de démonstration</h1>
+  <p>
+    Cette page simule un site web pour prévisualiser la <strong>bannière « caution »</strong>.
+    La bannière n'apparaît que si l'URL contient <code>?level=caution</code>.
+    Fermez-la : elle ne réapparaît pas pour ce domaine (mémoire de session) — rechargez pour vérifier.
+  </p>
+  <script src="banner.js"></script>
+</body>
+</html>
