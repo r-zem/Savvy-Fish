@@ -1,26 +1,26 @@
 # platform/firefox
 
 The more capable build. Imports the same `core/`.
+**The shared wiring — controller, message contract, state ownership, build,
+"how to add a feature" — is documented in [`../README.md`](../README.md). Read
+that first.** This file only covers what is Firefox-specific.
 
-- **blocking**: the blocking `webRequest` API.
-- **certificate**: `local-cert-source.ts` reads the live cert via `getSecurityInfo` during `onHeadersReceived` and caches it by hostname. No extra network request -> no leak. This is why the Firefox privacy budget is 0 even on phishing.
-
-## Interstitial wiring (Phase 5.2)
-
-Same shared pieces as Chrome: the background owns the `UserAllowlist`
-(`platform/shared/user-allowlist.ts`, `browser` API preferred) and, on a `block`
-verdict, redirects the tab to
-`buildWarningUrl(browser.runtime.getURL("ui/warning.html"), verdict)`
-(`platform/shared/warning.ts`). It handles the same three messages from
-`ui/warning.js` — `phishguard:back`, `phishguard:proceed { url }` (session bypass
-set so the retry isn't re-blocked), `phishguard:allowlist-add { domain, url }`.
-
-## Non-blocking surfaces (Phase 5.3)
-
-Identical to Chrome, `browser.*` APIs: per-tab `Verdict` cached in the background,
-badge set via `badgeForVerdict` (`browser.action.setBadgeText/BackgroundColor`),
-and the same messages from `ui/banner.js` (caution banner content script) and
-`ui/popup.html` — `phishguard:get-state`, `phishguard:allowlist-list`,
-`phishguard:allowlist-add|remove`. See `platform/chrome/README.md` for the details.
-The banner content script only writes the DOM + its `sessionStorage` dismissal
-key; it never reads page content.
+- **Entry**: `background.ts` — an event page, bundled by `tools/build-ext.ts`
+  into `dist/firefox/background.js`. Thin by design: init + adapters + one listener.
+- **Navigation hook = blocking `webRequest.onHeadersReceived`** (main frame): a
+  `block` verdict returns `{ redirectUrl }`, so the phishing page **never loads
+  and never enters tab history** — no flash (unlike Chrome), and the controller's
+  back-suppression simply never fires here.
+- **Certificate**: `local-cert-source.ts`. `getSecurityInfo(requestId)` is called
+  **inside the same blocking listener** and reads the live certificate of the
+  connection the browser already made — no extra network request, no leak (this
+  is why the Firefox privacy budget is 0 even on phishing). The facts are cached
+  (hostname → `SecurityInfo`) *before* `evaluateUrl` runs, so the gated cert
+  engine sees them for this very navigation. Task 1 (richer deterministic cert
+  rules) plugs into `securityInfoToFacts` / `core/cert/score-cert.ts`.
+- **ML / blocklist**: same as Chrome — pure-TS `CnnModel`, local k-anonymity
+  (`../README.md`, "Packaged data").
+- **Permissions**: `webRequest` + `webRequestBlocking` + host permissions.
+  ⚠️ Firefox MV3 treats host permissions as **opt-in**: if navigation is not
+  intercepted (nothing blocks, no badge), grant them in about:addons →
+  PhishGuard → Permissions.

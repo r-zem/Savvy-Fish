@@ -7,6 +7,25 @@ plain-language reason, badge colour) lives in typechecked, unit-tested
 `platform/shared/*` and `core/*`. Current visuals are a **draft** — this is where
 Phase 6 polish (logo, brand colours, final copy) happens.
 
+## Usage
+
+To see these surfaces in the REAL extension (engine wired, live verdicts):
+
+```bash
+npm run build:ext        # assembles dist/chrome and dist/firefox
+```
+
+- **Firefox**: open `about:debugging#/runtime/this-firefox` → *Charger un module
+  complémentaire temporaire…* → pick `dist/firefox/manifest.json`. If nothing
+  blocks, grant host permissions in about:addons → PhishGuard → Permissions.
+- **Chrome**: open `chrome://extensions` → enable *Mode développeur* → *Charger
+  l'extension non empaquetée* → pick the `dist/chrome` **folder**.
+
+After editing anything in `ui/`, re-run `npm run build:ext` and hit the reload
+button on the extension. To iterate on look & feel *without* that cycle, use the
+standalone previews below (`ui:warning-preview` — no browser reload needed).
+How it is all wired (messages, background) lives in `platform/README.md`.
+
 ## Files
 
 | File | Surface | Shown on |
@@ -17,8 +36,8 @@ Phase 6 polish (logo, brand colours, final copy) happens.
 
 Data reaches these pages locally only — a query string in the previews, a runtime
 message from the background in the real extension. Nothing goes to the network,
-and the banner content script **never reads page content** (it only writes its
-banner + a `sessionStorage` dismissal key).
+and the banner content script **never reads page content and stores nothing**
+(it only writes its banner).
 
 ---
 
@@ -29,15 +48,31 @@ and the colour palette live in code files (`.js` / `.ts`) because the same value
 are reused across surfaces — those are called out explicitly.
 
 ### Logo / branding
-There is **no logo yet**. To add one, drop the asset in `ui/assets/` (create it)
-and insert an `<img>`:
+
+**Toolbar / extension icons.** The source logo lives in `ui/logo/` (currently
+`logo_temporaire.png`); the generated icons land in `ui/icons/`
+(`icon-16/32/48/96/128.png` for the extension, `256/512` for the store). To swap
+the logo, drop the new file in `ui/logo/` and regenerate:
+
+```bash
+npm run make:icons                          # ui/logo/logo.png, auto centred square crop
+npm run make:icons -- mon-logo.png          # another filename in ui/logo/
+npm run make:icons -- logo.png 640x640+368+64   # manual crop geometry (LxH+X+Y)
+```
+
+First arg = filename in `ui/logo/` (default `logo.png`); optional second arg = an
+ImageMagick crop geometry, else a centred square crop is used. Eyeball
+`ui/icons/icon-256.png`, then `npm run build:ext` to refresh `dist/chrome` &
+`dist/firefox`. The manifests reference `icons/icon-*.png` — nothing else to edit.
+
+**In-page logo** (interstitial / popup / banner). Not wired yet. Insert an `<img>`:
 - **Interstitial**: `warning.html`, just inside `<main>`, above `<h1 id="title">`.
 - **Popup**: `popup.html`, above `<div class="status">`.
 - **Banner**: `ui/banner.js`, in `build()` — prepend an `<img>` before the `msg`
   span (it is built in JS, not HTML; see the note on the banner below).
 
-Reference logo/icons from a page with a runtime-safe path in the real extension
-(`chrome.runtime.getURL("ui/assets/logo.svg")`); a plain relative `src` is fine
+Reference it with a runtime-safe path in the real extension
+(`chrome.runtime.getURL("icons/icon-48.png")`); a plain relative `src` is fine
 for the standalone previews.
 
 ### Colours
@@ -75,8 +110,11 @@ the `.js` files. The human *reason* sentences are shared logic in
 `ui/banner.js` builds its DOM in JavaScript (it is injected into arbitrary pages
 as a content script, so it can’t ship an HTML file). Styling and text are inline
 in `build()`. Keep the privacy rule intact: the script may only **write** the
-banner and read/write its `sessionStorage` dismissal key — it must never read the
-host page’s content.
+banner — it must never read the host page’s content, and it stores nothing.
+Deliberate UX (user decision, 2026-07): the ✕ hides the banner for the current
+page view ONLY — it reappears on every load. The only permanent silence is
+« Approuver ce site » (allowlist). Do not “fix” this by re-adding a dismissal
+memory.
 
 ---
 
@@ -93,8 +131,9 @@ npm run ui:warning-preview -- "https://example.com"                          # o
 npm run ui:warning-preview -- "https://account-security-check.info/verify" --allowlisted   # "approved yet blocked"
 ```
 
-Open the printed URLs in a browser. To check the banner’s **session memory**:
-close it (✕) then reload — it must not reappear for that domain. `--allowlisted`
+Open the printed URLs in a browser. To check the banner’s **✕ behaviour**:
+close it then reload — it must REAPPEAR (no dismissal memory; permanent silence
+goes through « Approuver ce site » only). `--allowlisted`
 (or `ALLOWLISTED=1`) shows the interstitial’s blunter “you approved this, but it’s
 now flagged” variant (no trust button).
 

@@ -3,6 +3,7 @@ import { buildEngines, type Platform } from "../core/engines/index.js";
 import { loadBlocklistFromFile } from "./load-blocklist.js";
 import { FixtureCertSource } from "./fixture-cert-source.js";
 import { loadModel } from "./load-model.js";
+import { loadPopularDomains } from "./load-legit.js";
 import { BloomFilter } from "../core/bloom.js";
 import { DATASET, type LabeledUrl } from "./dataset.js";
 import { computeMetrics, isFlagged } from "./metrics.js";
@@ -11,7 +12,9 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-const ARTIFACT = join(dirname(fileURLToPath(import.meta.url)), "..", "dist", "blocklist.bloom.json");
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const ARTIFACT = join(ROOT, "dist", "blocklist.bloom.json");
+const TRANCO = join(ROOT, "train", "data", "tranco.txt");
 
 // CI gates. The bench fails (exit 1) if either is breached.
 // Privacy is gated on leaks over LEGIT sites: the promise is that *normal*
@@ -36,6 +39,7 @@ async function main() {
     blocklist,
     certSource: new FixtureCertSource(platform),
     ml: model ?? undefined,
+    popularDomains: loadPopularDomains(TRANCO),
   });
 
   const rows: { item: LabeledUrl; verdict: Verdict }[] = [];

@@ -7,6 +7,10 @@
   "scripts": {
     "build:blocklist": "tsx tools/build-blocklist.ts",
     "build:kanon": "tsx tools/build-kanon.ts",
+    "build:ext": "tsx tools/build-ext.ts",
+    "build:ext:chrome": "tsx tools/build-ext.ts chrome",
+    "build:ext:firefox": "tsx tools/build-ext.ts firefox",
+    "make:icons": "bash tools/make-icons.sh",
     "kanon:server": "tsx tools/kanon-server.ts",
     "data:gen": "tsx tools/gen-dataset.ts > train/data/dataset.jsonl",
     "data:split": "tsx tools/split-corpus.ts",
@@ -17,12 +21,14 @@
     "eval:system": "tsx tools/eval-system.ts",
     "eval:errors": "tsx tools/error-analysis.ts",
     "ui:warning-preview": "tsx tools/warning-preview.ts",
+    "serve:caution": "python3 -u tools/serve-caution.py",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "check": "npm run typecheck && npm run test && npm run build:blocklist && npm run eval"
   },
   "devDependencies": {
     "@types/node": "^26.0.1",
+    "esbuild": "^0.28.1",
     "tsx": "^4.19.2",
     "typescript": "^5.6.3",
     "vitest": "^2.1.8"

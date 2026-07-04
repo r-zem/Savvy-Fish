@@ -1,16 +1,19 @@
 // PhishGuard caution banner — content script (Phase 5.3 draft, plain JS, OUTSIDE
 // the TS typecheck).
 //
-// PRIVACY (critical): this script ONLY writes a banner into the DOM and
-// reads/writes its own sessionStorage dismissal key. It NEVER reads page content
-// — no document text, no inputs, no forms, no scraping. That is what lets us ask
-// the stores for minimal host permissions and keep the "no browsing data leaves
-// the machine" promise. Nothing here touches the network.
+// PRIVACY (critical): this script ONLY writes a banner into the DOM. It NEVER
+// reads page content — no document text, no inputs, no forms, no scraping — and
+// it stores nothing. That is what lets us ask the stores for minimal host
+// permissions and keep the "no browsing data leaves the machine" promise.
+// Nothing here touches the network.
 //
 // It asks the background for the tab's state and, on `caution` ONLY, injects a
-// dismissible top banner unless it was already dismissed for this domain this
-// session. Standalone (no extension runtime) it reads level/reason/domain from
-// the query string, so the banner can be eyeballed via ui/banner-demo.html.
+// dismissible top banner. DELIBERATE UX (décision utilisateur, 2026-07-04) : the
+// ✕ removes the banner for the CURRENT page view only — it comes back on every
+// load. The one way to silence it for good is « Approuver ce site » (user
+// allowlist) ; a merely-closed warning must never stay silently gone.
+// Standalone (no extension runtime) it reads level/reason/domain from the query
+// string, so the banner can be eyeballed via ui/banner-demo.html.
 
 (function () {
   "use strict";
@@ -39,17 +42,6 @@
     });
   }
 
-  // Session memory, keyed by domain (per-origin sessionStorage — a draft choice;
-  // the background could hold this in a per-tab in-memory set to also span
-  // subdomains). Once set, the banner does not reappear for this domain.
-  function dismissKey(domain) { return "phishguard.banner.dismissed." + domain; }
-  function isDismissed(domain) {
-    try { return sessionStorage.getItem(dismissKey(domain)) === "1"; } catch (e) { return false; }
-  }
-  function remember(domain) {
-    try { sessionStorage.setItem(dismissKey(domain), "1"); } catch (e) { /* ignore */ }
-  }
-
   function send(msg) {
     var rt = runtime();
     if (rt && rt.sendMessage) { try { rt.sendMessage(msg); } catch (e) { /* ignore */ } }
@@ -63,7 +55,6 @@
 
   function build(state) {
     if (!state || state.level !== "caution") return; // banner is for caution only
-    if (isDismissed(state.domain)) return;
 
     var bar = document.createElement("div");
     bar.id = "phishguard-caution-banner";
@@ -85,17 +76,15 @@
     styleButton(approve);
     approve.addEventListener("click", function () {
       send({ type: "phishguard:allowlist-add", domain: state.domain });
-      remember(state.domain);
-      bar.remove();
+      bar.remove(); // au prochain chargement : domaine allowlisté -> verdict ok, plus de bannière
     });
 
     var close = document.createElement("button");
     close.textContent = "✕";
-    close.title = "Fermer (ne plus afficher pour ce site pendant la session)";
+    close.title = "Fermer — la bannière reviendra au prochain chargement ; « Approuver ce site » pour ne plus la voir";
     styleButton(close);
     close.addEventListener("click", function () {
-      remember(state.domain); // always dismissible + session memory
-      bar.remove();
+      bar.remove(); // cet affichage seulement : pas de mémoire, volontaire
     });
 
     bar.appendChild(msg);

@@ -19,15 +19,17 @@ export interface LoadedModel {
 /**
  * Load a trained model for the eval (and as the browser's no-native-deps
  * fallback). Two backends behind the same `Classifier` interface, selected by
- * `kind` (defaults to env ML_MODEL, else lightgbm):
- *   - "lightgbm": LightGBM JSON dump -> pure-TS TreeModel (url ignored).
+ * `kind` (defaults to env ML_MODEL, else cnn — the only viable backend on the
+ * realistic corpus, AUC 0.919 vs LightGBM's 0.720; LightGBM stays as an
+ * explicit opt-in fallback):
  *   - "cnn":      hybrid char-CNN -> pure-TS CnnModel (uses the url + 19 features).
+ *   - "lightgbm": LightGBM JSON dump -> pure-TS TreeModel (url ignored).
  * Both share the SAME bigram feature assets / FeatureExtractor (features are
  * computed in TS only — no train/serve skew). Returns null if the requested
  * model hasn't been trained yet.
  */
 export function loadModel(kind?: ModelKind): LoadedModel | null {
-  const k: ModelKind = kind ?? ((process.env.ML_MODEL as ModelKind) || "lightgbm");
+  const k: ModelKind = kind ?? ((process.env.ML_MODEL as ModelKind) || "cnn");
   const assetsPath = join(ART, "feature-assets.json");
   if (!existsSync(assetsPath)) return null;
   const assets = JSON.parse(readFileSync(assetsPath, "utf8")) as FeatureAssets;

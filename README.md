@@ -3,9 +3,11 @@
 A privacy-first, cross-browser anti-phishing extension.
 
 - **Phase 0** — foundation: core, orchestrator, `Engine` contract, eval bench.
-- **Phase 1** — **lookalike engine** (homoglyph / typo / combosquat), fully local.
-- **Phase 2** — **blocklist engine**: a Bloom filter built from PhishTank /
-  OpenPhish / URLhaus, tested locally with **no network call** (zero leak).
+- **Phase 1** — **lookalike engine** (homoglyph / typo / combosquat / tiered
+  subdomain-brand), fully local.
+- **Phase 2** — **blocklist engine**: k-anonymity hash-prefix confirmation
+  (production default, zero FP) with a Bloom-filter bench/dev fallback, built
+  from PhishTank / OpenPhish / URLhaus feeds. Clean browsing never queries.
 - **Phase 3** — **certificate engine** (gated): CT logs on Chrome,
   `getSecurityInfo` on Firefox. Confirms/escalates already-suspicious domains.
 - **Phase 4** — **ML lookalike engine**: a LightGBM model that extends recall to
@@ -31,8 +33,9 @@ Scripts:
 
 ```bash
 npm run typecheck
-npm run test            # vitest (90 tests)
+npm run test            # vitest (101 tests)
 npm run build:blocklist # builds dist/blocklist.bloom.json from the feeds
+npm run build:kanon     # builds dist/kanon/{prefixes,buckets}.json (prod blocklist)
 npm run eval            # Chrome path
 npm run eval:firefox    # Firefox path
 ```
@@ -52,6 +55,8 @@ cert is gated and only runs on already-suspicious domains):
 | edit-distance-2 squat (below threshold) | `peypol.com`, `miicrosof.com`, `neflixx.com` | ml | ok ⚠ (missed) |
 | compromised host, other pages | `compromised-shop.store/`          | —          | ok      |
 | benign mention / legit IDN / legit subdomain | `apple-orchard-tours.com`, `münchen.de` | — | ok |
+| brand subdomain of a popular site | `apple.stackexchange.com`             | —          | ok      |
+| brand subdomain, unknown site, no other cue | `paypal.some-blog.xyz`        | lookalike  | caution |
 
 Seed eval set (30 URLs): **precision 1.00, recall 0.83, FPR 0%**. The three
 edit-distance-2 `.com` squats above are the only misses — they score below the
@@ -74,21 +79,47 @@ cert locally. The gate keeps every legit site away from the leaking path.
 
 ### How the blocklist works
 
+Production default is **k-anonymity** (exact confirmation, zero FP); the Bloom
+filter remains the bench/dev fallback. This matters because a blocklist hit is
+deliberately **not** exemptable by the user allowlist (see below): a Bloom false
+positive (~0.1–0.2%) would be an unsilenceable permanent ban, so the production
+engine must have zero FP.
+
+- `tools/build-kanon.ts` builds the two k-anonymity artifacts from the same
+  feeds: `dist/kanon/prefixes.json` (hash prefixes) and `dist/kanon/buckets.json`
+  (prefix → full hashes). Recommended production wiring bundles **both** locally
+  (zero FP, zero network — low-MB at a fresh 30-60-day feed window, refreshed
+  from static hosting); an `HttpConfirmer` backend holding the buckets is the
+  future option for multi-million-entry feeds (see `platform/chrome/README.md`).
+- `core/kanon/blocklist-kanon.ts` tests locally first (prefix match, no
+  network); only on a match (~never on clean browsing) does it ask the
+  `Confirmer` for the bucket and confirm by **exact full-hash match**. The only
+  thing that can ever leave the device is a 4-byte hash prefix shared by a huge
+  anonymity set. `core/kanon/artifacts.ts` turns the parsed artifacts into
+  `EngineDeps.kanon`, which `buildEngines` prefers over the Bloom filter.
 - `tools/build-blocklist.ts` (the "cron") aggregates the feeds, canonicalizes
   each entry into keys, and writes a sized Bloom filter to
-  `dist/blocklist.bloom.json`. Run with `--remote` to fetch live feeds.
+  `dist/blocklist.bloom.json` (bench/dev path). Run with `--remote` to fetch
+  live feeds.
 - `core/bloom.ts` is a Bloom filter with a deterministic murmur3 hash shared by
   builder and client, so a server-built filter tests correctly in the browser.
 - `core/canonicalize.ts` produces full / host+path / host keys. Host-level feed
   entries match any page on the host; path-level entries match only that page.
-- `core/engines/blocklist.ts` tests the visited URL locally. No network, so
-  `mayLeakData = false` — a blocklist hit never phones home, even on phishing.
+  Both blocklist engines share these keys.
 
-The Bloom filter has no false negatives but a ~0.1% false-positive rate (the
-price of zero network calls). The user allowlist (Phase 5.1) is the escape hatch
-for the *suspicion* engines — but it deliberately does **not** exempt the
-blocklist (see "The user allowlist" below); a k-anonymity hash-prefix
-confirmation is the zero-false-positive upgrade path.
+### How the lookalike tiers a brand-in-subdomain hit (FP fix)
+
+A single brand-in-subdomain match used to block on its own, which broke real
+community sites (`apple.stackexchange.com`). It now applies a two-axis matrix:
+**block** requires an *unknown* registrable **and** a second deception cue (a
+suspicious sibling token like `login`/`verify`, or a TLD-like token right after
+the brand — `paypal.com.evil.ru` fakes a full FQDN); a *popular* registrable
+with no cue stays **silent**; everything in between raises **caution**, which
+the ML engine can corroborate into a block (noisy-OR). "Popular" =
+`EngineDeps.popularDomains`, the Tranco top-100k **minus PSL-private wildcard
+hosts** (`webflow.io` et al. rent subdomains to anyone — measured phishing
+abuse). Measured on the 80k-legit disjoint test: subdomain-brand block FPs
+dropped ~106 → 7 with the combined-system numbers unchanged.
 
 ### How the certificate engine works
 
@@ -180,9 +211,12 @@ features no longer separate, and the CNN (188 KB ONNX, ~48k params) is the only
 viable ML backend. Full combined system (`ML_MODEL=cnn`): precision 0.982 /
 recall 46.7 % / FPR 0.9 %. Earlier reports (AUC 0.964/0.936, recalls 0.814/0.765) were an artifact
 of the bare-registrable Tranco corpus — see `remarques.md` and the guard below.
-Pick the backend per run: `MODEL=both python3 train/evaluate.py` (the decisive
-number, onnxruntime authority) and `ML_MODEL=cnn npx tsx tools/eval-system.ts`
-(full system; `EVAL_LIMIT` subsamples for the slower pure-TS evaluator).
+**The CNN is the default backend everywhere** (`loadModel`, `eval:system`,
+`evaluate.py`, `warning-preview`); LightGBM remains an explicit opt-in fallback
+(`ML_MODEL=lightgbm` / `MODEL=lightgbm`). Pick per run: `MODEL=both python3
+train/evaluate.py` (the decisive number, onnxruntime authority — what
+`run-split-eval.sh` uses) and `EVAL_LIMIT=20000 npx tsx tools/eval-system.ts`
+(full system; `EVAL_LIMIT` subsamples for the slower pure-TS CNN evaluator).
 **Regression guard after every retrain**: prefixing `www.` to bare legit test
 domains must cross the deploy threshold ~0 times on both models.
 
@@ -209,19 +243,26 @@ core/                browser-agnostic, 100% unit-testable
     tree-model.ts      pure-TS LightGBM evaluator + Classifier interface
     char-encoding.ts   URL -> char-index sequence for the CNN (≡ char_encoding.py)
     cnn-model.ts       pure-TS hybrid char-CNN evaluator (mirrors PyTorch)
+  kanon/
+    hash.ts             sha-256 + hash prefixes
+    confirmer.ts        LocalConfirmer (offline) / HttpConfirmer (backend, prefix-only)
+    blocklist-kanon.ts  local prefix filter + exact confirmation (zero FP)
+    artifacts.ts        parsed build-kanon artifacts -> EngineDeps.kanon
   engines/
-    lookalike.ts        Phase 1 — REAL
+    lookalike.ts        Phase 1 — REAL (tiered subdomain-brand, popularDomains-aware)
     ml-lookalike.ts     Phase 4 — REAL (injected model; passes rawUrl for the CNN)
-    blocklist.ts        Phase 2 — REAL (injected Bloom filter)
+    blocklist.ts        Phase 2 — REAL (Bloom filter — bench/dev fallback)
+    blocklist-kanon.ts  Phase 2 — REAL (k-anonymity — production default)
     cert.ts             Phase 3 — REAL (gated, injected CertSource)
-    index.ts            engine factory per platform
+    index.ts            engine factory per platform (kanon takes precedence over Bloom)
 tools/
   build-blocklist.ts  the "cron": feeds -> Bloom artifact (dist/)
+  build-kanon.ts      feeds -> dist/kanon/{prefixes,buckets}.json; kanon-server.ts = backend ref
   gen-dataset.ts      synthetic dnstwist-style training data
   ingest-corpus.ts    real corpus -> dataset.jsonl (BALANCE=0 = imbalanced)
   ingest-umbrella.ts  Cisco Umbrella top-1M -> legit.txt (vetted vs Tranco, UNION_TRANCO)
   extract-features.ts dataset -> features.csv + bigram assets
-  eval-system.ts      combined-engine eval (ML_MODEL=lightgbm|cnn, EVAL_LIMIT)
+  eval-system.ts      combined-engine eval (ML_MODEL=cnn|lightgbm, default cnn; EVAL_LIMIT)
 feeds/               sample feeds (replaced by live feeds with --remote)
 train/               train.py + evaluate.py (LightGBM); train_cnn.py + char_encoding.py (CNN)
 platform/shared/     onnx-classifier.ts (LightGBM) + onnx-cnn-classifier.ts (CNN), via onnxruntime-web;
@@ -230,7 +271,8 @@ platform/shared/     onnx-classifier.ts (LightGBM) + onnx-cnn-classifier.ts (CNN
 platform/chrome/     MV3 glue; cert via core CtLogCertSource (Phase 4: offscreen ML)
 platform/firefox/    local-cert-source.ts (getSecurityInfo); blocking webRequest
 ui/                  Phase 5 brut renderers: warning.* (interstitial), banner.* (caution), popup.*
-eval/                labeled set + metrics + runner (loads the Bloom artifact)
+eval/                labeled set + metrics + runner; load-legit.ts = loadPopularDomains
+                     (Tranco top-100k minus PSL-private wildcard hosts)
 test/                unit tests incl. ml, cnn-encoding (TS≡Python), cnn-model (TS≡PyTorch)
 ```
 
@@ -271,6 +313,10 @@ Firefox first), an in-memory `Set` mirror kept in sync via `storage.onChanged` s
   interstitial (5.2), caution banner + popup + badge (5.3). Logic in
   `platform/shared/{warning,surface,user-allowlist}.ts`; brut renderers in `ui/`. Next:
   live-use calibration of the `caution`/ML thresholds, then polish.
+- **FP fixes (task 6)** ✅: tiered subdomain-brand matrix (block FPs ~106 → 7 on the
+  80k-legit test) + k-anonymity blocklist as the production default. Remaining FP
+  backlog: real brand domains missing from `brands.legit` (googlemail.com,
+  microsoftonline.cn…) behind ~90 pre-existing typosquat FPs.
 - **Phase 6 — distribution**: Chrome Web Store + AMO, minimal permissions,
   explicit "no browsing data leaves your machine" privacy policy.
 

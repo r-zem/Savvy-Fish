@@ -270,3 +270,68 @@ C'est un FP embarrassant garanti dès la première semaine d'usage réel.
 
 Le fossé restant n'est pas dans la qualité du moteur : il est entre « banc
 d'essai excellent » et « produit installable ».
+
+---
+
+# Premier usage réel — diagnostic FP/perf (2026-07-04)
+
+Retour utilisateur après branchement de l'extension : beaucoup trop de flags
+rouge/orange (ex. `account.proton.me/authorize?...`, `osv5m.github.io`),
+toujours « p=1.00 », et navigation ressentie ~5x plus lente. Tout reproduit
+sur le vrai moteur. Patchs structurels À DISCUTER avant implémentation.
+
+## Causes identifiées
+
+1. **Skew train/serve sur la FORME de l'URL (cause n°1).** Le corpus est à
+   100 % du `https://<hostname>` nu (`ingest-corpus.ts` préfixe des listes de
+   hostnames ; 91 lignes sur 391 569 côté phishing ont un chemin, zéro côté
+   légit Umbrella). Le CNN n'a jamais vu `/`, `?`, `&` post-host, mais reçoit
+   `rawUrl` complet en prod → hors-distribution, sorties arbitraires saturées.
+   Preuve : `https://account.proton.me` → ok 0.00 ; même host +
+   `/authorize?app=proton-mail...` → block p=1.00. Même classe de bug que le
+   biais www./sous-domaines : invisible au banc (l'éval mange la même
+   distribution hostname-only). Le FPR 0,9 % du banc ne dit rien de la
+   navigation réelle où presque chaque URL a un chemin.
+2. **`osv5m.github.io` = FP « honnête », différent.** Même nu → block p=1.00 :
+   « token aléatoire sur suffixe d'hébergement mutualisé » est LE motif
+   dominant du corpus (000webhostapp, weeblysite…), et github.io est exclu de
+   `popularDomains` (PSL privé). Ne se corrige pas par l'alignement d'entrée.
+3. **Le ML seul bloque en rouge** (déjà noté en remarque moyenne, maintenant
+   mesuré bloquant) : à p≈1, severity 0.9 × 0.85 = 0.765 > 0.75. Et le seuil
+   étant 0.9905, tout flag affiche « p=0.99/1.00 » — symptôme de saturation,
+   pas de certitude.
+4. **Perf mesurée** : ~19 ms/URL en régime établi (CNN pur-TS domine), 75 ms
+   d'init (Node). Firefox = listener BLOQUANT par main_frame : chaque
+   navigation paie ~20 ms, chaque hop de redirect aussi, et la 1ʳᵉ après
+   endormissement de l'event page paie la ré-init (3,2 Mo d'artefacts). Le
+   « 5x » n'est pas expliqué mécaniquement → instrumenter en navigateur.
+
+## Patchs structurels proposés (ordre reco : P1 → P3 → P2 → P4 → P5)
+
+- **P1 — Aligner l'entrée du CNN sur l'entraînement : host seul**
+  (`https://` + hostname). On ne perd rien (aucun signal de chemin appris),
+  tue la famille proton, et le seuil calibré au banc redevient signifiant en
+  prod. + test d'invariant « forme d'inférence ≡ forme du corpus » + garde-fou
+  A/B « ajout de chemin » (comme l'A/B www.). Réentraîner avec chemins =
+  chantier corpus séparé, plus tard.
+- **P2 — Plafonner le ML seul à caution** (cap severity ~0.8 → sev×weight
+  < 0.75). Rouge = déterministe/blocklist/ML corroboré — l'intention d'origine
+  du moteur. Chiffrer AVANT/APRÈS via eval:system.
+- **P3 — Voie rapide « domaine familier »** : registrable ∈ popularDomains
+  (ou allowlist) → seul kanon tourne, suspicion sautée. Un populaire compromis
+  reste attrapé (même asymétrie que l'allowlist) ; les typosquats ne sont pas
+  populaires donc toujours analysés. Gains : proton.me jamais flaggé même sans
+  P1 + ~0-1 ms sur l'écrasante majorité de la navigation. Déplacement de rôle
+  de popularDomains (indice subdomain_brand → bypass global) : à valider.
+- **P4 — Ne jamais afficher la proba brute** ; detail qualitatif, p en debug.
+- **P5 — Perf résiduelle** : timing par navigation derrière PHISHGUARD_DEBUG
+  (objectiver le « 5x ») ; mémo verdict par host (moteurs host-level
+  seulement — kanon reste par URL, il indexe full-URL/host+path) ; parse CNN
+  différé éventuel.
+
+## Résiduel assumé après P1–P4
+
+`osv5m.github.io` restera ORANGE (bannière, allowlistable) — comportement
+réellement appris, le corriger plus = corpus ou cas-par-cas (déconseillé).
+FPR ~0,9 % sur hosts inconnus = le curseur de calibration prévu pour la
+semaine d'usage réel.

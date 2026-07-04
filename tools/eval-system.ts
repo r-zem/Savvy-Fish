@@ -12,8 +12,9 @@
 //
 //   ML_THRESHOLD=0.68 npx tsx tools/eval-system.ts
 //   DATASET=train/data/dataset.test.jsonl npx tsx tools/eval-system.ts
-//   ML_MODEL=cnn npx tsx tools/eval-system.ts          # cnn backend (default: lightgbm)
-//   ML_MODEL=cnn EVAL_LIMIT=20000 npx tsx tools/eval-system.ts  # subsample (pure-TS CNN is slow)
+//   EVAL_LIMIT=20000 npx tsx tools/eval-system.ts      # default backend = cnn: pure-TS is
+//                                                      # ~17 ms/URL, full 160k ≈ 46 min — subsample!
+//   ML_MODEL=lightgbm npx tsx tools/eval-system.ts     # fallback backend (fast, full pass OK)
 
 import { readFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -26,17 +27,18 @@ import { BlocklistEngine } from "../core/engines/blocklist.js";
 import { SeparatorSwapEngine } from "../core/engines/separator-swap.js";
 import { KAnonBlocklistEngine } from "../core/engines/blocklist-kanon.js";
 import { KAnonymityBlocklist } from "../core/kanon/blocklist-kanon.js";
-import { LocalConfirmer } from "../core/kanon/confirmer.js";
+import { localKanonDeps, type KanonPrefixesArtifact, type KanonBucketsArtifact } from "../core/kanon/artifacts.js";
 import { loadBlocklistFromFile } from "../eval/load-blocklist.js";
 import { loadModel, type ModelKind } from "../eval/load-model.js";
-import { loadLegitDomains } from "../eval/load-legit.js";
+import { loadLegitDomains, loadPopularDomains, POPULAR_TOP } from "../eval/load-legit.js";
 import type { Engine, Signal } from "../core/types.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const DATASET = process.env.DATASET ?? join(ROOT, "train", "data", "dataset.test.jsonl");
 const BLOCKLIST = join(ROOT, "dist", "blocklist.bloom.json");
 const LEGIT_FILE = process.env.LEGIT_FILE ?? join(ROOT, "train", "data", "legit.txt");
-const ML_MODEL = (process.env.ML_MODEL as ModelKind) || "lightgbm";
+const TRANCO_FILE = process.env.TRANCO_FILE ?? join(ROOT, "train", "data", "tranco.txt");
+const ML_MODEL = (process.env.ML_MODEL as ModelKind) || "cnn";
 // EVAL_LIMIT caps the rows scanned. The pure-TS CnnModel is ~17 ms/URL, so a full
 // 160k pass takes ~46 min; use a subsample for the CNN. evaluate.py (onnxruntime)
 // stays the authority on the full-test number.
@@ -60,7 +62,10 @@ async function main() {
   }
   const threshold = process.env.ML_THRESHOLD ? parseFloat(process.env.ML_THRESHOLD) : model.threshold;
 
-  const lookalike = new LookalikeEngine();
+  // Popular registrables (Tranco top-N): external fixed resource, independent of
+  // the train/test split — injecting it here is honest and mirrors production.
+  const popularDomains = loadPopularDomains(TRANCO_FILE);
+  const lookalike = new LookalikeEngine(popularDomains);
   const ml = new MlLookalikeEngine(model.extractor, model.classifier, threshold);
 
   // SeparatorSwapEngine désactivé (rappel 0 % sur PhishTank — corpus inadapté).
@@ -76,10 +81,11 @@ async function main() {
     const pj = join(ROOT, "dist", "kanon", "prefixes.json");
     const bj = join(ROOT, "dist", "kanon", "buckets.json");
     if (existsSync(pj) && existsSync(bj)) {
-      const pref = JSON.parse(readFileSync(pj, "utf8")) as { prefixBytes: number; prefixes: string[] };
-      const buck = JSON.parse(readFileSync(bj, "utf8")) as { buckets: Record<string, string[]> };
-      const kb = new KAnonymityBlocklist(new Set(pref.prefixes), new LocalConfirmer(buck.buckets), pref.prefixBytes);
-      blocklist = new KAnonBlocklistEngine(kb, false);
+      const pref = JSON.parse(readFileSync(pj, "utf8")) as KanonPrefixesArtifact;
+      const buck = JSON.parse(readFileSync(bj, "utf8")) as KanonBucketsArtifact;
+      const kd = localKanonDeps(pref, buck);
+      const kb = new KAnonymityBlocklist(kd.prefixes, kd.confirmer, kd.prefixBytes);
+      blocklist = new KAnonBlocklistEngine(kb, kd.confirmer.mayLeakData);
       blMode = "k-anonymity";
     }
   } else if (existsSync(BLOCKLIST)) {
@@ -153,7 +159,8 @@ async function main() {
 
   console.log(`\n=== System evaluation (combined engines) ===`);
   console.log(`  dataset: ${DATASET}${rows.length < allRows.length ? ` (subsample ${rows.length}/${allRows.length}, even stride)` : ""}`);
-  console.log(`  ML model: ${model.kind}   ML threshold: ${threshold}   blocklist: ${blMode}   cert: excluded (gated escalation)\n`);
+  console.log(`  ML model: ${model.kind}   ML threshold: ${threshold}   blocklist: ${blMode}   cert: excluded (gated escalation)`);
+  console.log(`  popular domains: ${popularDomains ? `tranco top-${POPULAR_TOP / 1000}k (subdomain-brand demotion)` : "absent (tranco.txt not found)"}\n`);
   console.log(`  n=${rows.length}  positives=${posTotal}  negatives=${negTotal}`);
 
   console.log(`\n  --- combined verdict ---`);

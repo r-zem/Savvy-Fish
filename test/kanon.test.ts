@@ -2,7 +2,11 @@ import { describe, it, expect } from "vitest";
 import { sha256hex, prefixOf } from "../core/kanon/hash.js";
 import { KAnonymityBlocklist } from "../core/kanon/blocklist-kanon.js";
 import { LocalConfirmer, type Confirmer } from "../core/kanon/confirmer.js";
+import { localKanonDeps } from "../core/kanon/artifacts.js";
 import { insertKeys, lookupKeys } from "../core/canonicalize.js";
+import { buildEngines, BlocklistEngine, KAnonBlocklistEngine } from "../core/engines/index.js";
+import { BloomFilter } from "../core/bloom.js";
+import { evaluateUrl } from "../core/orchestrate.js";
 
 const PB = 4;
 
@@ -59,5 +63,42 @@ describe("k-anonymity blocklist", () => {
     const kb = new KAnonymityBlocklist(prefixSet(buckets), leaky, PB);
     expect((await kb.test("https://github.com/")).queried).toBe(false); // no leak
     expect((await kb.test("https://bad-host.info/")).queried).toBe(true); // would leak a prefix
+  });
+});
+
+// Tâche 6 : en prod le blocklist est k-anonymity par défaut — quand ses données
+// sont fournies, la factory doit le préférer au Bloom (dont les ~0,2 % de FP
+// sont in-silençables : l'allowlist n'exempte jamais le blocklist).
+describe("buildEngines — k-anonymity blocklist is the production default", () => {
+  async function kanonOf(feed: string[]) {
+    const buckets = await buildBuckets(feed);
+    return localKanonDeps(
+      { prefixBytes: PB, prefixes: [...prefixSet(buckets)] },
+      { buckets },
+    );
+  }
+
+  it("prefers k-anonymity over Bloom when both are provided", async () => {
+    const engines = buildEngines("chrome", {
+      kanon: await kanonOf(["bad-host.info"]),
+      blocklist: new BloomFilter(64, 1),
+    });
+    const blocklists = engines.filter((e) => e.name === "blocklist");
+    expect(blocklists).toHaveLength(1);
+    expect(blocklists[0]).toBeInstanceOf(KAnonBlocklistEngine);
+    expect(blocklists[0]!.mayLeakData).toBe(false); // LocalConfirmer: fully offline
+  });
+
+  it("falls back to Bloom without kanon deps", () => {
+    const engines = buildEngines("chrome", { blocklist: new BloomFilter(64, 1) });
+    expect(engines.find((e) => e.name === "blocklist")).toBeInstanceOf(BlocklistEngine);
+  });
+
+  it("still blocks a confirmed feed entry end-to-end", async () => {
+    const engines = buildEngines("chrome", { kanon: await kanonOf(["bad-host.info"]) });
+    const verdict = await evaluateUrl("https://bad-host.info/login", engines);
+    expect(verdict.level).toBe("block");
+    expect(verdict.signals.some((s) => s.kind === "blocklist.feed_match")).toBe(true);
+    expect(verdict.leaked).toBe(false); // local confirmation leaks nothing
   });
 });

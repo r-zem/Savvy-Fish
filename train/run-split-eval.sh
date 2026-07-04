@@ -25,7 +25,7 @@ DATASET_FILE=train/data/dataset.train.jsonl FEATURES_OUT=train/data/features.tra
   ASSETS_OUT=train/artifacts/feature-assets.json npx tsx tools/extract-features.ts
 
 echo "==> 3/6  train LightGBM on TRAIN only"
-TRAIN_CSV=train/data/features.train.csv python train/train.py
+TRAIN_CSV=train/data/features.train.csv python3 train/train.py
 
 echo "==> 4/6  build blocklist from TRAIN phishing only (so test isn't memorized)"
 FEED_FILE=train/data/phishing.train.txt npx tsx tools/build-blocklist.ts
@@ -37,6 +37,6 @@ DATASET_FILE=train/data/dataset.test.jsonl FEATURES_OUT=train/data/features.test
   ASSETS_IN=train/artifacts/feature-assets.json npx tsx tools/extract-features.ts
 
 echo "==> 6/6  evaluate model on the disjoint TEST set"
-TEST_CSV=train/data/features.test.csv python train/evaluate.py
+MODEL=both TEST_CSV=train/data/features.test.csv python3 train/evaluate.py
 
 echo "done. The threshold report above is your real number — not the synthetic 1.0."

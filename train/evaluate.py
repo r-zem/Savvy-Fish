@@ -17,8 +17,8 @@ contract as training (char_encoding.py), and the 19 features standardized with
 the stats saved in cnn_meta.json. Features are NEVER recomputed here.
 
 Usage:
-    TEST_CSV=train/data/features.test.csv python3 train/evaluate.py      # LightGBM (default)
-    MODEL=cnn  python3 train/evaluate.py                                 # CNN only
+    TEST_CSV=train/data/features.test.csv python3 train/evaluate.py      # CNN (default)
+    MODEL=lightgbm python3 train/evaluate.py                             # LightGBM fallback
     MODEL=both python3 train/evaluate.py                                 # both, side by side
     PRECISION_TARGET=0.99 MODEL=both python3 train/evaluate.py
 """
@@ -40,7 +40,7 @@ sys.path.insert(0, os.path.join(ROOT, "train"))  # for char_encoding (CNN path)
 TEST_CSV = os.environ.get("TEST_CSV", os.path.join(DATA, "features.test.csv"))
 TEST_URLS = os.environ.get("TEST_URLS", os.path.join(DATA, "dataset.test.jsonl"))
 PRECISION_TARGET = float(os.environ.get("PRECISION_TARGET", "0.99"))
-MODEL = os.environ.get("MODEL", "lightgbm").lower()  # lightgbm | cnn | both
+MODEL = os.environ.get("MODEL", "cnn").lower()  # cnn (défaut) | lightgbm | both
 CNN_BATCH = int(os.environ.get("CNN_BATCH", "4096"))
 
 
