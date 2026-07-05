@@ -68,4 +68,16 @@ describe("MlLookalikeEngine", () => {
   it("does not leak", () => {
     expect(new MlLookalikeEngine(fx, fixed(0), 0.5).mayLeakData).toBe(false);
   });
+
+  // Invariant anti-skew (remarques.md 2026-07-04) : le corpus d'entraînement est
+  // du `https://<hostname>` nu, donc le classifieur doit recevoir EXACTEMENT
+  // cette forme — jamais le chemin/query, hors-distribution pour le CNN.
+  it("feeds the classifier the host-only training form, path/query ignored", async () => {
+    const seen: string[] = [];
+    const spy: Classifier = { async predict(_f, url) { seen.push(url ?? ""); return 0; } };
+    const e = new MlLookalikeEngine(fx, spy, 0.5);
+    await e.analyze(normalize("https://account.example.xyz/authorize?app=mail&state=abc"));
+    await e.analyze(normalize("https://account.example.xyz"));
+    expect(seen).toEqual(["https://account.example.xyz", "https://account.example.xyz"]);
+  });
 });

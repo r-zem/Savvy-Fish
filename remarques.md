@@ -278,7 +278,9 @@ d'essai excellent » et « produit installable ».
 Retour utilisateur après branchement de l'extension : beaucoup trop de flags
 rouge/orange (ex. `account.proton.me/authorize?...`, `osv5m.github.io`),
 toujours « p=1.00 », et navigation ressentie ~5x plus lente. Tout reproduit
-sur le vrai moteur. Patchs structurels À DISCUTER avant implémentation.
+sur le vrai moteur. **État : P1 et P3 faits et validés (2026-07-04/05) ; P2 et
+P4 à faire ; P5 rétrogradé** (latence ressentie disparue après P3). Repris en
+tâche 8 de CLAUDE.md.
 
 ## Causes identifiées
 
@@ -308,23 +310,39 @@ sur le vrai moteur. Patchs structurels À DISCUTER avant implémentation.
 
 ## Patchs structurels proposés (ordre reco : P1 → P3 → P2 → P4 → P5)
 
-- **P1 — Aligner l'entrée du CNN sur l'entraînement : host seul**
-  (`https://` + hostname). On ne perd rien (aucun signal de chemin appris),
-  tue la famille proton, et le seuil calibré au banc redevient signifiant en
-  prod. + test d'invariant « forme d'inférence ≡ forme du corpus » + garde-fou
-  A/B « ajout de chemin » (comme l'A/B www.). Réentraîner avec chemins =
-  chantier corpus séparé, plus tard.
+- **P1 — Aligner l'entrée du CNN sur l'entraînement : host seul** ✅ FAIT
+  (2026-07-04, validé utilisateur). `mlInputUrl()` dans `ml-lookalike.ts` +
+  test d'invariant dans `test/ml.test.ts`. On ne perd rien (aucun signal de
+  chemin appris), tue la famille proton, et le seuil calibré au banc redevient
+  signifiant en prod. Validation : proton block p=1.00 → ok 0.00, contrôles
+  phishing inchangés (la blocklist indexe toujours l'URL complète) ; banc
+  inchangé PAR CONSTRUCTION (eval:system n=20k : 0.986 / 46,5 % / FPR 0,7 %,
+  identique à la réf. tâche 6). Réentraîner avec chemins = chantier corpus
+  séparé, plus tard.
 - **P2 — Plafonner le ML seul à caution** (cap severity ~0.8 → sev×weight
   < 0.75). Rouge = déterministe/blocklist/ML corroboré — l'intention d'origine
   du moteur. Chiffrer AVANT/APRÈS via eval:system.
-- **P3 — Voie rapide « domaine familier »** : registrable ∈ popularDomains
-  (ou allowlist) → seul kanon tourne, suspicion sautée. Un populaire compromis
-  reste attrapé (même asymétrie que l'allowlist) ; les typosquats ne sont pas
-  populaires donc toujours analysés. Gains : proton.me jamais flaggé même sans
-  P1 + ~0-1 ms sur l'écrasante majorité de la navigation. Déplacement de rôle
-  de popularDomains (indice subdomain_brand → bypass global) : à valider.
-- **P4 — Ne jamais afficher la proba brute** ; detail qualitatif, p en debug.
-- **P5 — Perf résiduelle** : timing par navigation derrière PHISHGUARD_DEBUG
+- **P3 — Voie rapide « domaine familier »** ✅ FAIT (2026-07-05, validé
+  utilisateur). Registrable ∈ popularDomains (ou allowlist) → suspicion sautée,
+  blocklist/kanon tournent toujours (même asymétrie que l'allowlist, aucun
+  marqueur sur le verdict) ; `evaluateUrl(..., popularDomains)` 5ᵉ arg,
+  branché contrôleur + run-eval + eval-system + warning-preview + build-ext.
+  **Leçon mesurée : la popularité seule était naïve** — 1ᵉʳ banc à **−16 pts
+  de rappel** : ~19 % du corpus phishing vit sur des registrables populaires
+  (85 % sur ~une dizaine d'hébergeurs qui louent leurs sous-domaines mais
+  MANQUENT à la section privée du PSL — weebly, 000webhostapp, glitch.me… ;
+  UN seul concentrait 60 % de la perte). Correctif = **purge des hébergeurs
+  abusés** dans `loadPopularDomains` (2ᵉ arg = feed phishing ; ≥
+  `ABUSE_MIN_HOSTS`=10 hosts dans le feed → purgé ; en dessous = abus
+  sporadique type google.com compromis → travail de la blocklist full-URL).
+  Discipline du feed = celle de la blocklist : éval sur `phishing.train.txt`
+  seul (démarrage à froid honnête), prod (build-ext, warning-preview) sur
+  `phishing.txt` complet. Bilan net : rappel **~45 %** (−1 pt vs ~46 %),
+  **FP légitimes ÷2** (FPR ~0,7 % → ~0,35 %), latence ressentie disparue.
+- **P4 — Ne jamais afficher la proba brute** ; detail qualitatif, p en debug. C'est intéressant d'avoir une proba pour que l'user mesure le risque, mais il ne faut évidemment pas toujouts afficher p~=1.00
+- **P5 — Perf résiduelle** (rétrogradé 2026-07-05 : latence ressentie disparue
+  après P3 — ne rouvrir que si le ressenti revient) : timing par navigation
+  derrière PHISHGUARD_DEBUG
   (objectiver le « 5x ») ; mémo verdict par host (moteurs host-level
   seulement — kanon reste par URL, il indexe full-URL/host+path) ; parse CNN
   différé éventuel.

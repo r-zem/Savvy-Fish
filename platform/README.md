@@ -17,7 +17,9 @@ Firefox  : webRequest.onHeadersReceived (blocking) ─┤   page NOT loaded yet
                       │  skip: extension pages / non-http(s)
                       │  one-shot checks: back-suppression, proceed-bypass
                       ▼
-                    evaluateUrl(url, engines, cfg, allowlist)   ← core/orchestrate.ts
+                    evaluateUrl(url, engines, cfg, allowlist, popularDomains)   ← core/orchestrate.ts
+                      │  (registrable populaire ou allowlisté → moteurs de
+                      │   suspicion sautés ; blocklist/kanon tournent toujours)
                       ▼
                     Verdict ──► badge (surface.ts)  +  per-tab cache
                       │

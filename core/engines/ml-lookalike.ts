@@ -14,6 +14,19 @@ import { isKnownLegitDomain } from "../brands.js";
  * confident-but-alone it reaches "caution"; combined with other signals it can
  * tip to "block".
  */
+/**
+ * Forme d'entrée ML — host seul, EXACTEMENT la forme du corpus d'entraînement.
+ * `ingest-corpus.ts` produit du `https://<hostname>` nu (pas de chemin, pas de
+ * query, pas de slash final) : le modèle n'a donc JAMAIS appris ce qui suit le
+ * host. Lui passer `rawUrl` complet est hors-distribution — mesuré : sorties
+ * saturées p≈1 sur des URLs légitimes à cause de leur seul chemin/query
+ * (remarques.md 2026-07-04). Si un jour le corpus inclut des chemins, cette
+ * fonction doit changer dans le MÊME commit que le réentraînement.
+ */
+export function mlInputUrl(target: NormalizedTarget): string {
+  return `https://${target.hostname}`;
+}
+
 export class MlLookalikeEngine implements Engine {
   readonly name = "ml-lookalike";
   readonly mayLeakData = false;
@@ -30,8 +43,8 @@ export class MlLookalikeEngine implements Engine {
     // deterministic engine. Protects against model imperfection on the brands.
     if (isKnownLegitDomain(target.registrableDomain)) return [];
 
-    // The raw URL is passed for the char-CNN backend; LightGBM backends ignore it.
-    const p = await this.classifier.predict(this.extractor.extract(target), target.rawUrl);
+    // Host-only URL for the char-CNN backend (see mlInputUrl); LightGBM ignores it.
+    const p = await this.classifier.predict(this.extractor.extract(target), mlInputUrl(target));
     if (p < this.threshold) return [];
     const severity = 0.4 + 0.5 * ((p - this.threshold) / (1 - this.threshold));
     return [

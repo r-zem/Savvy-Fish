@@ -102,3 +102,63 @@ describe("allowlist — asymmetric bypass", () => {
     expect(withoutList.userAllowlisted).toBeUndefined();
   });
 });
+
+describe("familiar-domain fast path (P3)", () => {
+  const suspicion = (spy?: () => void) =>
+    makeEngine("lookalike", { bypassable: true, signals: [strong], spy });
+  const blocklist = (signals: Signal[], spy?: () => void) =>
+    makeEngine("blocklist", { bypassable: false, signals, spy });
+  const popular = new Set(["example.com"]);
+
+  it("popular registrable: suspicion engines are skipped entirely -> ok, no marker", async () => {
+    let ran = false;
+    const engines = [suspicion(() => (ran = true)), blocklist([])];
+    const v = await evaluateUrl("https://example.com/", engines, undefined, undefined, popular);
+    expect(v.level).toBe("ok");
+    expect(ran).toBe(false);
+    // Unlike the allowlist, familiarity leaves no trace on the verdict.
+    expect(v.userAllowlisted).toBeUndefined();
+  });
+
+  it("matches on the registrable domain, so subdomains are fast-pathed too", async () => {
+    let ran = false;
+    const engines = [suspicion(() => (ran = true)), blocklist([])];
+    const v = await evaluateUrl("https://login.mail.example.com/x", engines, undefined, undefined, popular);
+    expect(v.level).toBe("ok");
+    expect(ran).toBe(false);
+  });
+
+  it("compromised popular site: the certainty engine still blocks (asymmetry)", async () => {
+    let suspicionRan = false;
+    let blocklistRan = false;
+    const engines = [
+      suspicion(() => (suspicionRan = true)),
+      blocklist([strong], () => (blocklistRan = true)),
+    ];
+    const v = await evaluateUrl("https://example.com/hacked", engines, undefined, undefined, popular);
+    expect(v.level).toBe("block");
+    expect(blocklistRan).toBe(true);
+    expect(suspicionRan).toBe(false);
+    expect(v.userAllowlisted).toBeUndefined(); // familiarity is NOT a user choice
+  });
+
+  it("non-popular registrable: flow is identical to no popular set at all", async () => {
+    const build = () => [suspicion(), blocklist([])];
+    const withSet = await evaluateUrl("https://paypa1-login.net/", build(), undefined, undefined, popular);
+    const withoutSet = await evaluateUrl("https://paypa1-login.net/", build());
+    expect(withSet.level).toBe(withoutSet.level);
+    expect(withSet.score).toBe(withoutSet.score);
+  });
+
+  it("a gated suspicion engine (cert) is skipped too, even under high prior", async () => {
+    let certRan = false;
+    const engines = [
+      // Non-bypassable open engine raising suspicion past the gate...
+      blocklist([strong]),
+      // ...must still not wake a bypassable gated engine on a popular domain.
+      makeEngine("cert", { gated: true, bypassable: true, spy: () => (certRan = true) }),
+    ];
+    await evaluateUrl("https://example.com/", engines, undefined, undefined, popular);
+    expect(certRan).toBe(false);
+  });
+});

@@ -18,7 +18,7 @@
 
 import { readFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { normalize } from "../core/normalize.js";
 import { decide } from "../core/score.js";
 import { LookalikeEngine } from "../core/engines/lookalike.js";
@@ -38,6 +38,9 @@ const DATASET = process.env.DATASET ?? join(ROOT, "train", "data", "dataset.test
 const BLOCKLIST = join(ROOT, "dist", "blocklist.bloom.json");
 const LEGIT_FILE = process.env.LEGIT_FILE ?? join(ROOT, "train", "data", "legit.txt");
 const TRANCO_FILE = process.env.TRANCO_FILE ?? join(ROOT, "train", "data", "tranco.txt");
+// Purge des hébergeurs abusés dans popularDomains : feed TRAIN seul (discipline
+// blocklist — voir loadPopularDomains). PHISH_FEED= pour mesurer un autre feed.
+const PHISH_FEED = process.env.PHISH_FEED ?? join(ROOT, "train", "data", "phishing.train.txt");
 const ML_MODEL = (process.env.ML_MODEL as ModelKind) || "cnn";
 // EVAL_LIMIT caps the rows scanned. The pure-TS CnnModel is ~17 ms/URL, so a full
 // 160k pass takes ~46 min; use a subsample for the CNN. evaluate.py (onnxruntime)
@@ -64,7 +67,7 @@ async function main() {
 
   // Popular registrables (Tranco top-N): external fixed resource, independent of
   // the train/test split — injecting it here is honest and mirrors production.
-  const popularDomains = loadPopularDomains(TRANCO_FILE);
+  const popularDomains = loadPopularDomains(TRANCO_FILE, PHISH_FEED);
   const lookalike = new LookalikeEngine(popularDomains);
   const ml = new MlLookalikeEngine(model.extractor, model.classifier, threshold);
 
@@ -117,9 +120,13 @@ async function main() {
     let target;
     try { target = normalize(row.url); } catch { continue; }
 
-    const sL = await lookalike.analyze(target, 0);
-    const sS = hasSwap ? await separatorSwap!.analyze(target, 0) : [];
-    const sM = await ml.analyze(target, 0);
+    // Familiar-domain fast path (P3), mirroring evaluateUrl: a popular
+    // registrable skips the suspicion engines; the blocklist always runs.
+    const familiar = popularDomains?.has(target.registrableDomain) === true;
+
+    const sL = familiar ? [] : await lookalike.analyze(target, 0);
+    const sS = familiar || !hasSwap ? [] : await separatorSwap!.analyze(target, 0);
+    const sM = familiar ? [] : await ml.analyze(target, 0);
     const sB = hasBlocklist ? await blocklist!.analyze(target, 0) : [];
 
     const fL = flagged(sL), fS = flagged(sS), fM = flagged(sM), fB = flagged(sB);
@@ -160,7 +167,7 @@ async function main() {
   console.log(`\n=== System evaluation (combined engines) ===`);
   console.log(`  dataset: ${DATASET}${rows.length < allRows.length ? ` (subsample ${rows.length}/${allRows.length}, even stride)` : ""}`);
   console.log(`  ML model: ${model.kind}   ML threshold: ${threshold}   blocklist: ${blMode}   cert: excluded (gated escalation)`);
-  console.log(`  popular domains: ${popularDomains ? `tranco top-${POPULAR_TOP / 1000}k (subdomain-brand demotion)` : "absent (tranco.txt not found)"}\n`);
+  console.log(`  popular domains: ${popularDomains ? `tranco top-${POPULAR_TOP / 1000}k (subdomain-brand demotion + familiar fast path; purge abus: ${existsSync(PHISH_FEED) ? basename(PHISH_FEED) : "AUCUNE (feed absent)"})` : "absent (tranco.txt not found)"}\n`);
   console.log(`  n=${rows.length}  positives=${posTotal}  negatives=${negTotal}`);
 
   console.log(`\n  --- combined verdict ---`);

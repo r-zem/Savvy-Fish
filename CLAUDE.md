@@ -16,8 +16,8 @@ Machine : Ubuntu/ThinkPad, `python3` (jamais `python`), venv `.venv`.
 - UX : `npm run ui:warning-preview -- "<url>" [--allowlisted]` (ou `ALLOWLISTED=1`, immunisé npm) —
   passe l'URL dans le vrai moteur, imprime le `file://…/warning.html?…` à ouvrir (validation manuelle).
 - Extension : `npm run build:ext[:chrome|:firefox]` — assemble `dist/<browser>/` chargeable
-  (bundle esbuild du background + `ui/` + `icons/` + `data/` ; prérequis : CNN entraîné +
-  `build:kanon` + tranco.txt). Chargement/permissions : voir `platform/README.md`. `npm run make:icons`.
+  (bundle esbuild du background + `ui/` dont `ui/assets/` + `data/` ; prérequis : CNN entraîné +
+  `build:kanon` + tranco.txt + phishing.txt). Chargement/permissions : voir `platform/README.md`. `npm run make:icons`.
 - Entraînement (`.venv`, `python3`) : `python3 train/train.py` (LightGBM),
   `python3 train/train_cnn.py` (CNN, voir `train/README.md`),
   `MODEL=cnn|lightgbm|both python3 train/evaluate.py` (chiffre décisif, défaut cnn ;
@@ -28,12 +28,13 @@ Machine : Ubuntu/ThinkPad, `python3` (jamais `python`), venv `.venv`.
   (punycode + confusables), `distance.ts` (Damerau-Levenshtein/OSA), `brands.ts`
   (marques protégées + lexiques affix/lure + `isKnownLegitDomain`), `bloom.ts`,
   `canonicalize.ts` (clés full/hostPath/host), `score.ts` (noisy-OR ; seuils verdict
-  caution 0.4 / block 0.75 / gate 0.35), `orchestrate.ts` (normalize → [BYPASS ALLOWLIST
-  asymétrique] → moteurs ouverts → PORTE PRIVACY → moteurs gated → verdict). `types.ts` :
+  caution 0.4 / block 0.75 / gate 0.35), `orchestrate.ts` (normalize → [BYPASS FAMILIER
+  asymétrique : allowlist OU popularDomains] → moteurs ouverts → PORTE PRIVACY → moteurs
+  gated → verdict). `types.ts` :
   `Engine.bypassableByAllowlist` (requis), `Verdict.userAllowlisted?`, interface `Allowlist`.
 - `core/engines/` : `lookalike.ts` (déterministe, court-circuite known-legit ;
   `subdomain_brand` = matrice populaire×indice, cf. Décisions ; `popularDomains` injecté),
-  `ml-lookalike.ts` (court-circuite known-legit ; passe `rawUrl` au CNN), `blocklist.ts`
+  `ml-lookalike.ts` (court-circuite known-legit ; `mlInputUrl` = host seul au CNN), `blocklist.ts`
   (Bloom, mayLeakData=false — banc/dev), `blocklist-kanon.ts` (**défaut PROD**), `cert.ts`
   (gated), `index.ts` (factory `buildEngines` ; `deps.kanon` prioritaire sur le Bloom).
   `separator-swap.ts` = **DÉSACTIVÉ** (voir Tâches).
@@ -107,7 +108,8 @@ Machine : Ubuntu/ThinkPad, `python3` (jamais `python`), venv `.venv`.
   indice → silence (info 0.15×0.5, apple.stackexchange.com) ; entre les deux → caution
   0.6×0.8 = 0.48, corroborable en block par le ML (noisy-OR). « Populaire » =
   `EngineDeps.popularDomains` = Tranco top-100k **moins les suffixes PSL privés**
-  (`loadPopularDomains` — webflow.io & co louent leurs sous-domaines, abus phishing mesuré) ;
+  (`loadPopularDomains` — webflow.io & co louent leurs sous-domaines, abus phishing mesuré)
+  **moins les hébergeurs abusés** (purge P3, cf. bullet voie rapide) ;
   la liste embarquée en prod doit être buildée avec le même filtre.
 - **Blocklist prod = k-anonymity par défaut** (tâche 6) : `EngineDeps.kanon` (construit via
   `core/kanon/artifacts.ts`) prioritaire sur le Bloom dans `buildEngines` — un FP blocklist
@@ -134,10 +136,34 @@ Machine : Ubuntu/ThinkPad, `python3` (jamais `python`), venv `.venv`.
   modèle de réputation entraîné (données périssables : un phishing meurt en heures/jours).
   Tout signal cert reste **corroboratif/gated, jamais bloquant seul** (Let's Encrypt rend
   "cert récent / HTTPS valide" faible : tout site neuf légitime en a un).
+- **Entrée ML = host seul** (2026-07-04, `mlInputUrl` dans `ml-lookalike.ts`) : le corpus
+  d'entraînement est du `https://<hostname>` nu (91 chemins sur 391k lignes phishing, zéro côté
+  légit) → passer `rawUrl` complet au CNN était HORS-DISTRIBUTION : sorties saturées p≈1 sur des
+  légitimes à cause du seul chemin/query (`account.proton.me/authorize?…` → block). Découvert au
+  premier usage réel, INVISIBLE au banc (éval hostname-only — même classe de bug que le biais
+  www./sous-domaines). Le classifieur reçoit `https://` + hostname, exactement la forme
+  d'entraînement (test d'invariant dans `test/ml.test.ts`) ; la blocklist, elle, indexe toujours
+  l'URL complète. Si le corpus inclut un jour des chemins, changer `mlInputUrl` dans le MÊME
+  commit que le réentraînement. Analyse complète + patchs restants P2-P5 : `remarques.md`
+  section 2026-07-04.
+- **Voie rapide « domaine familier » = P3** (2026-07-05) : registrable ∈ `popularDomains`
+  (ou allowlisté) → `evaluateUrl` (5ᵉ arg optionnel) saute les moteurs de SUSPICION ;
+  blocklist/kanon tournent TOUJOURS (même asymétrie que l'allowlist) ; aucun marqueur sur le
+  verdict (un ok familier = ok ordinaire). Branché partout : `ControllerDeps.popularDomains`,
+  `run-eval`/`eval-system` (le banc reflète la prod), warning-preview, build-ext. **La
+  popularité seule était naïve : −16 pts de rappel** (~19 % du corpus phishing vit sur des
+  registrables populaires, 85 % sur ~une dizaine d'hébergeurs hors PSL privé, UN seul = 60 %
+  de la perte) → **purge des hébergeurs abusés** dans `loadPopularDomains` (2ᵉ arg = feed
+  phishing ; ≥ `ABUSE_MIN_HOSTS`=10 hosts dans le feed → purgé ; en dessous = abus sporadique,
+  travail de la blocklist full-URL). Discipline du feed = celle de la blocklist : éval sur
+  `phishing.train.txt` seul, prod (`build-ext`, warning-preview) sur `phishing.txt` complet.
+  Bilan net : rappel ~45 % (−1 pt), **FP légitimes ÷2** (FPR ~0,35 %), latence ressentie
+  disparue (P5 rétrogradé).
 
 ## Invariants (règles dures)
 - Réponds en français. `python3`, jamais `python`. `npm run check` doit passer avant de conclure.
-- Ne JAMAIS réintroduire de skew train/serve (features en TS uniquement ; encodage CNN défini une fois).
+- Ne JAMAIS réintroduire de skew train/serve (features en TS uniquement ; encodage CNN défini
+  une fois ; entrée ML = host seul via `mlInputUrl`, la forme exacte du corpus).
 - Ne pas faire fuiter de données sur les sites légitimes.
 - **Allowlist : ne JAMAIS en exempter le blocklist** (asymétrie), ne jamais rendre `has()`
   asynchrone, ne jamais l'injecter dans `eval/` (chiffres d'éval doivent rester identiques).
@@ -216,6 +242,14 @@ vetté Tranco + union Tranco en www. — 698k hostnames, 54-76 % AVEC sous-domai
    microsoftonline.cn, office365.cn…) — le plus rentable ; réfléchir aux cross-marques à
    distance 1 (stream≈steam, optum≈optus, correios≈correos : vraies entreprises distinctes)
    et au fold `3→e` (app3→appe≈apple).
+8. **Retours premier usage réel** (diagnostic complet : `remarques.md` 2026-07-04 ; P1 ✅ et
+   P3 ✅ cf. Décisions/Fait) : **P2** plafonner le ML seul à `caution` (cap severity ~0.8 →
+   sev×weight < 0.75 ; rouge = déterministe/blocklist/ML corroboré — l'intention d'origine
+   du moteur) ; **P4** ne jamais afficher la proba brute (detail qualitatif, p en debug) ;
+   **P5 RÉTROGRADÉ** (latence ressentie disparue après P3 — ne rouvrir l'instrumentation
+   `PHISHGUARD_DEBUG`/mémo verdict par host que si le ressenti revient). Résiduel assumé
+   après P2 : `osv5m.github.io` & co (token aléatoire sur hébergeur mutualisé) passent en
+   orange allowlistable, pas mieux sans nouveau corpus.
 
 ## Fait (ne pas refaire)
 Phases 0-3 ✅ | Phase 4 LightGBM ✅ | Phase 4b CNN hybride ✅ | feature `risky_tld` ✅ |
@@ -240,4 +274,14 @@ OK ; doc de câblage = `platform/README.md` ; validé manuellement sur Firefox �
 `npm run serve:caution`, et corroboration cert réelle observée : cert auto-signé ⇒ block) |
 bannière : ✕ = affichage courant SEULEMENT, réapparaît à chaque chargement, silence durable =
 allowlist uniquement ✅ (décision utilisateur 2026-07-04 — ne pas réintroduire de mémoire de
-dismissal, cf. `ui/banner.js`).
+dismissal, cf. `ui/banner.js`) | P1 entrée ML host-only ✅ (2026-07-04 : `mlInputUrl` + test
+d'invariant, cf. Décisions ; FP « chemin/query » du premier usage réel corrigés — proton
+block p=1.00 → ok 0.00, contrôles phishing inchangés ; banc inchangé PAR CONSTRUCTION :
+eval:system n=20k = 0.986 / 46,5 % / FPR 0,7 % identique à la réf. tâche 6 ; validé
+manuellement en usage réel) | P3 voie rapide domaine familier ✅ (2026-07-05 :
+`evaluateUrl(..., popularDomains)` 5ᵉ arg + purge hébergeurs abusés `ABUSE_MIN_HOSTS=10`
+dans `loadPopularDomains`, branchée contrôleur/run-eval/eval-system/warning-preview/build-ext
++ tests orchestrate/background/load-legit ; naïf = −16 pts de rappel (un hébergeur = 60 %),
+après purge rappel ~45 % (−1 pt) et FP ÷2, latence ressentie disparue — validé en usage
+réel ; au passage : build-kanon sans `Math.max(...spread)` (débordement de pile sur feed
+réel), assets UI regroupés dans `ui/assets/` copiés par build-ext).

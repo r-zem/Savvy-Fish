@@ -25,6 +25,15 @@ import { combine, decide, DEFAULT_CONFIG } from "./score.js";
  * silence an *confirmed* malicious verdict, only a guess. When `allowlist` is
  * omitted (eval, tests), behaviour is byte-for-byte the pre-allowlist flow.
  *
+ * FAMILIAR-DOMAIN FAST PATH (same asymmetry, different trigger). A registrable
+ * in `popularDomains` (Tranco top-N minus private PSL suffixes) also skips the
+ * suspicion engines: those exist to catch *imitations* of popular sites, never
+ * need to run ON the popular site itself. Two guarantees follow: a suspicion FP
+ * on a well-known site becomes structurally impossible, and the bulk of real
+ * browsing skips the ~17 ms ML engine (~0-1 ms verdict). A compromised popular
+ * site is still caught: the certainty engines run on every URL. Unlike the
+ * allowlist, this sets no marker on the verdict — an ok here is an ordinary ok.
+ *
  * An engine throwing must never break navigation, so failures are swallowed
  * into an empty signal list.
  */
@@ -33,11 +42,13 @@ export async function evaluateUrl(
   engines: Engine[],
   cfg: ScoreConfig = DEFAULT_CONFIG,
   allowlist?: Allowlist,
+  popularDomains?: ReadonlySet<string>,
 ): Promise<Verdict> {
   const target = normalize(rawUrl);
 
   const allowlisted = allowlist?.has(target.registrableDomain) === true;
-  const active = allowlisted
+  const familiar = allowlisted || popularDomains?.has(target.registrableDomain) === true;
+  const active = familiar
     ? engines.filter((e) => !e.bypassableByAllowlist)
     : engines;
 

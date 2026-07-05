@@ -66,12 +66,16 @@ export interface ControllerDeps {
   engines: Engine[];
   allowlist: AllowlistApi;
   adapter: BrowserAdapter;
+  /** Familiar-domain fast path (P3): popular registrables skip the suspicion
+   *  engines in evaluateUrl. Same set the lookalike engine gets (EngineDeps). */
+  popularDomains?: Set<string>;
 }
 
 export class BackgroundController {
   private readonly engines: Engine[];
   private readonly allowlist: AllowlistApi;
   private readonly adapter: BrowserAdapter;
+  private readonly popularDomains?: Set<string>;
 
   /** Last verdict per tab — feeds the badge, the popup and the banner. */
   private readonly verdicts = new Map<number, Verdict>();
@@ -90,6 +94,7 @@ export class BackgroundController {
     this.engines = deps.engines;
     this.allowlist = deps.allowlist;
     this.adapter = deps.adapter;
+    this.popularDomains = deps.popularDomains;
   }
 
   /**
@@ -120,7 +125,7 @@ export class BackgroundController {
     }
     this.backSuppress.delete(tabId); // any other navigation voids the one-shot
 
-    const verdict = await evaluateUrl(url, this.engines, undefined, this.allowlist);
+    const verdict = await evaluateUrl(url, this.engines, undefined, this.allowlist, this.popularDomains);
     this.verdicts.set(tabId, verdict);
     this.adapter.setBadge(tabId, badgeForVerdict(verdict.level));
 

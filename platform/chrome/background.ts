@@ -33,6 +33,7 @@ const ready: Promise<BackgroundController> = (async () => {
     engines: buildEngines("chrome", deps),
     allowlist,
     adapter: adapterFor(chromeApi),
+    popularDomains: deps.popularDomains,
   });
 })();
 

@@ -36,6 +36,7 @@ const ready: Promise<BackgroundController> = (async () => {
     engines: buildEngines("firefox", deps),
     allowlist,
     adapter: adapterFor(browserApi),
+    popularDomains: deps.popularDomains,
   });
 })();
 

@@ -15,6 +15,8 @@ import { dirname, join } from "node:path";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const ARTIFACT = join(ROOT, "dist", "blocklist.bloom.json");
 const TRANCO = join(ROOT, "train", "data", "tranco.txt");
+// Purge hébergeurs abusés : feed TRAIN seul, comme la blocklist (cf. load-legit.ts).
+const PHISH_FEED = join(ROOT, "train", "data", "phishing.train.txt");
 
 // CI gates. The bench fails (exit 1) if either is breached.
 // Privacy is gated on leaks over LEGIT sites: the promise is that *normal*
@@ -35,16 +37,18 @@ async function main() {
   if (!model) {
     console.warn("  ! ML model missing — run `npm run train` (gen + extract + python train)\n");
   }
+  const popularDomains = loadPopularDomains(TRANCO, PHISH_FEED);
   const engines = buildEngines(platform, {
     blocklist,
     certSource: new FixtureCertSource(platform),
     ml: model ?? undefined,
-    popularDomains: loadPopularDomains(TRANCO),
+    popularDomains,
   });
 
   const rows: { item: LabeledUrl; verdict: Verdict }[] = [];
   for (const item of DATASET) {
-    const verdict = await evaluateUrl(item.url, engines);
+    // popularDomains mirrors production: familiar registrables skip suspicion (P3).
+    const verdict = await evaluateUrl(item.url, engines, undefined, undefined, popularDomains);
     rows.push({ item, verdict });
   }
 

@@ -49,31 +49,39 @@ are reused across surfaces — those are called out explicitly.
 
 ### Logo / branding
 
-**Toolbar / extension icons.** The source logo lives in `ui/logo/` (currently
-`logo_temporaire.png`); the generated icons land in `ui/icons/`
-(`icon-16/32/48/96/128.png` for the extension, `256/512` for the store). To swap
-the logo, drop the new file in `ui/logo/` and regenerate:
+**Brand assets live in `ui/assets/`** — this is the only source of truth now
+(the old `ui/logo/` + `ui/icons/` split is gone):
 
-```bash
-npm run make:icons                          # ui/logo/logo.png, auto centred square crop
-npm run make:icons -- mon-logo.png          # another filename in ui/logo/
-npm run make:icons -- logo.png 640x640+368+64   # manual crop geometry (LxH+X+Y)
-```
+- `ui/assets/png/savvy-fish-icon-{16,32,48,128,512}.png` — toolbar/extension
+  icons. The manifests (`platform/chrome/manifest.json`,
+  `platform/firefox/manifest.json`) reference these directly at
+  `ui/assets/png/savvy-fish-icon-*.png`; `build-ext.ts` copies the whole
+  `ui/assets/` folder verbatim into `dist/<browser>/ui/assets/` — nothing to
+  regenerate, nothing else to edit.
+- `ui/assets/png/savvy-fish-mark.png` / `savvy-fish-scene.png` — larger raster
+  renders (store listing, marketing) if a raster is needed instead of the SVG.
+- `ui/assets/svg/savvy-fish-{icon,mark,scene,wordmark}.svg` — vector sources,
+  useful for any new size or an in-page `<img>` (crisp at any resolution).
 
-First arg = filename in `ui/logo/` (default `logo.png`); optional second arg = an
-ImageMagick crop geometry, else a centred square crop is used. Eyeball
-`ui/icons/icon-256.png`, then `npm run build:ext` to refresh `dist/chrome` &
-`dist/firefox`. The manifests reference `icons/icon-*.png` — nothing else to edit.
+To swap the brand entirely: replace the files in `ui/assets/png/` and
+`ui/assets/svg/` with the new set (same filenames), then `npm run build:ext`
+to refresh `dist/chrome` & `dist/firefox`.
+`tools/make-icons.sh` / `npm run make:icons` (crop-a-raw-logo-into-ui/icons/)
+is stale against this new layout — not wired to `ui/assets/`, left as-is for
+now.
 
-**In-page logo** (interstitial / popup / banner). Not wired yet. Insert an `<img>`:
-- **Interstitial**: `warning.html`, just inside `<main>`, above `<h1 id="title">`.
-- **Popup**: `popup.html`, above `<div class="status">`.
-- **Banner**: `ui/banner.js`, in `build()` — prepend an `<img>` before the `msg`
-  span (it is built in JS, not HTML; see the note on the banner below).
+**In-page logo**:
+- **Popup**: wired — `popup.html` shows `assets/svg/savvy-fish-wordmark.svg`
+  above `<div class="status">` (the `.wordmark` rule in its `<style>` block).
+- **Interstitial**: not wired yet. Insert an `<img>` in `warning.html`, just
+  inside `<main>`, above `<h1 id="title">`.
+- **Banner**: not wired yet. `ui/banner.js`, in `build()` — prepend an `<img>`
+  before the `msg` span (it is built in JS, not HTML; see the note on the
+  banner below).
 
 Reference it with a runtime-safe path in the real extension
-(`chrome.runtime.getURL("icons/icon-48.png")`); a plain relative `src` is fine
-for the standalone previews.
+(`chrome.runtime.getURL("ui/assets/svg/savvy-fish-mark.svg")` or the `png/`
+equivalent); a plain relative `src` is fine for the standalone previews.
 
 ### Colours
 

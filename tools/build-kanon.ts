@@ -44,8 +44,10 @@ async function main() {
   writeFileSync(join(out, "prefixes.json"), JSON.stringify({ prefixBytes: PREFIX_BYTES, prefixes: [...prefixes].sort() }));
   writeFileSync(join(out, "buckets.json"), JSON.stringify({ prefixBytes: PREFIX_BYTES, buckets }));
 
-  const sizes = Object.values(buckets).map((b) => b.length);
-  const maxBucket = sizes.length ? Math.max(...sizes) : 0;
+  // Pas de Math.max(...spread) : à l'échelle d'un feed réel (centaines de
+  // milliers de buckets) le spread dépasse la pile d'appels.
+  let maxBucket = 0;
+  for (const b of Object.values(buckets)) if (b.length > maxBucket) maxBucket = b.length;
   console.log(`  ${keys.size} keys -> ${prefixes.size} prefixes (${PREFIX_BYTES}-byte), largest bucket ${maxBucket}`);
   console.log(`  client DB -> dist/kanon/prefixes.json   backend DB -> dist/kanon/buckets.json`);
 }

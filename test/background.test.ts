@@ -109,6 +109,19 @@ describe("onNavigation — verdict, badge, redirect", () => {
     expect(browser.badges.get(1)).toBe("✓");
   });
 
+  it("popular registrable: suspicion engines are skipped (P3 fast path is wired)", async () => {
+    const browser = makeBrowser();
+    const controller = new BackgroundController({
+      engines: [makeEngine("e", { signals: [blockSignal] })], // bypassable (default)
+      allowlist: makeAllowlist(),
+      adapter: browser.adapter,
+      popularDomains: new Set(["paypa1-login.top"]),
+    });
+    // The would-be blocking suspicion signal never runs -> clean verdict.
+    expect(await controller.onNavigation(1, PHISH)).toBeNull();
+    expect(browser.badges.get(1)).toBe("✓");
+  });
+
   it("non-web schemes are skipped and clear the tab's state", async () => {
     const { controller, browser } = controllerWith([makeEngine("e", { signals: [blockSignal] })]);
     await controller.onNavigation(1, PHISH);

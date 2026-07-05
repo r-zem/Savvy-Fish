@@ -34,6 +34,8 @@ const ARTIFACT = join(ROOT, "dist", "blocklist.bloom.json");
 const KANON_PREFIXES = join(ROOT, "dist", "kanon", "prefixes.json");
 const KANON_BUCKETS = join(ROOT, "dist", "kanon", "buckets.json");
 const TRANCO = join(ROOT, "train", "data", "tranco.txt");
+// Purge des hébergeurs abusés : feed COMPLET, comme build-ext (on reflète la prod).
+const PHISH_FEED = join(ROOT, "train", "data", "phishing.txt");
 const uiPage = (name: string) => pathToFileURL(join(ROOT, "ui", name)).href;
 
 async function main() {
@@ -47,7 +49,7 @@ async function main() {
   // blocklist (0 FP — a blocklist FP is unsilenceable by design), Bloom fallback.
   const model = loadModel();
   const deps: EngineDeps = {
-    popularDomains: loadPopularDomains(TRANCO),
+    popularDomains: loadPopularDomains(TRANCO, PHISH_FEED),
     ml: model ?? undefined,
   };
   let blMode: string;
@@ -69,7 +71,7 @@ async function main() {
   const domain = normalize(url).registrableDomain;
   const allowlist: Allowlist | undefined = allowlisted ? { has: (d) => d === domain } : undefined;
 
-  const verdict = await evaluateUrl(url, engines, undefined, allowlist);
+  const verdict = await evaluateUrl(url, engines, undefined, allowlist, deps.popularDomains);
 
   const badge = badgeForVerdict(verdict.level);
   console.log(`\nURL       : ${url}`);
