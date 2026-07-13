@@ -26,6 +26,13 @@ export interface WarningParams {
   engine: string;
   /** True when the user had allowlisted this domain yet the blocklist still hit. */
   allowlisted: boolean;
+  /**
+   * True when a blocklist (certainty) match contributed to the block. The
+   * interstitial then offers the REINFORCED override path (durable silencing
+   * behind extra friction) instead of the ordinary one-click trust — which
+   * would be useless against a certainty engine. Cf. the two-tier allowlist.
+   */
+  blocklisted: boolean;
 }
 
 /**
@@ -66,6 +73,20 @@ export function reasonText(signal: Signal | undefined): string {
       return "L'adresse associe une marque connue à un terme typique d'hameçonnage (login, secure…).";
     case "ml.lookalike":
       return "Notre analyse automatique juge cette adresse trompeuse.";
+    case "ml.url":
+      return "L'adresse de cette page ressemble à celles de pages d'hameçonnage connues.";
+    case "lure.userinfo":
+      return "L'adresse masque sa vraie destination : la partie avant « @ » n'est qu'un leurre.";
+    case "lure.ip_host":
+      return "Le site est désigné par une adresse IP brute au lieu d'un nom de domaine.";
+    case "lure.redirect":
+      return "L'adresse contient une redirection déguisée vers un autre site.";
+    case "lure.port":
+      return "L'adresse utilise un port de connexion inhabituel.";
+    case "dom.password_form_foreign":
+      return "La page contient un formulaire de connexion qui envoie le mot de passe vers un autre site.";
+    case "dom.brand_title":
+      return "Le titre de la page mentionne une marque connue sans lien avec ce site.";
     case "cert.domain_mismatch":
     case "cert.untrusted_issuer":
       return "Le certificat de sécurité du site est incohérent ou non fiable.";
@@ -73,6 +94,11 @@ export function reasonText(signal: Signal | undefined): string {
       if (signal.engine === "cert") return "Le certificat de sécurité du site présente des anomalies.";
       return signal.detail || "Ce site présente des caractéristiques d'hameçonnage.";
   }
+}
+
+/** Did a blocklist (certainty) match contribute to this block? */
+function isBlocklisted(signals: Signal[]): boolean {
+  return signals.some((s) => s.kind === "blocklist.feed_match" && s.severity > 0);
 }
 
 /** Build the WarningParams object from a blocking verdict. */
@@ -85,6 +111,7 @@ export function warningParams(verdict: Verdict): WarningParams {
     detail: primary?.detail ?? "",
     engine: primary?.engine ?? "",
     allowlisted: verdict.userAllowlisted === true,
+    blocklisted: isBlocklisted(verdict.signals),
   };
 }
 
@@ -101,6 +128,7 @@ export function buildWarningUrl(baseUrl: string, verdict: Verdict): string {
     detail: p.detail,
     engine: p.engine,
     allowlisted: p.allowlisted ? "1" : "0",
+    blocklisted: p.blocklisted ? "1" : "0",
   });
   return `${baseUrl}?${q.toString()}`;
 }

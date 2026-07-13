@@ -1,13 +1,14 @@
-# PhishGuard — Phases 0–4
+# PhishGuard
 
-A privacy-first, cross-browser anti-phishing extension.
+A privacy-first, cross-browser anti-phishing extension. Built in phases:
 
 - **Phase 0** — foundation: core, orchestrator, `Engine` contract, eval bench.
 - **Phase 1** — **lookalike engine** (homoglyph / typo / combosquat / tiered
   subdomain-brand), fully local.
 - **Phase 2** — **blocklist engine**: k-anonymity hash-prefix confirmation
   (production default, zero FP) with a Bloom-filter bench/dev fallback, built
-  from PhishTank / OpenPhish / URLhaus feeds. Clean browsing never queries.
+  from aggregated phishing feeds (alive-checked union — see
+  `core/kanon/README.md`). Clean browsing never queries.
 - **Phase 3** — **certificate engine** (gated): CT logs on Chrome,
   `getSecurityInfo` on Firefox. Confirms/escalates already-suspicious domains.
 - **Phase 4** — **ML lookalike engine**: a LightGBM model that extends recall to
@@ -33,9 +34,9 @@ Scripts:
 
 ```bash
 npm run typecheck
-npm run test            # vitest (101 tests)
+npm run test            # vitest
 npm run build:blocklist # builds dist/blocklist.bloom.json from the feeds
-npm run build:kanon     # builds dist/kanon/{prefixes,buckets}.json (prod blocklist)
+npm run build:kanon     # builds dist/kanon/ (kanon.bin client + JSON DBs, prod blocklist)
 npm run eval            # Chrome path
 npm run eval:firefox    # Firefox path
 ```
@@ -67,13 +68,16 @@ Privacy, same detection both platforms:
 
 | platform | legit sites leaked | overall leaked        |
 |----------|--------------------|-----------------------|
-| chrome   | **0 / 12**         | 15 / 30 (all phishing, via CT lookups) |
+| chrome   | **0 / 12**         | 15 / 30 (all phishing — bench-only simulated CT source) |
 | firefox  | **0 / 12**         | **0 / 30** (local cert reads)          |
 
 The cert engine escalates three combosquats from caution to block (a freshly
-issued free-DV cert on a brand squat), and does so identically on both
-platforms — but Chrome reaches CT logs over the network while Firefox reads the
-cert locally. The gate keeps every legit site away from the leaking path.
+issued free-DV cert on a brand squat). On Firefox the facts come from a
+**local** `getSecurityInfo` read (zero leak). Production Chrome ships **no cert
+source at all** (`NullCertSource` — a CT-log query would be an external
+request, excluded by the "zero external requests, ever" decision); the bench's
+Chrome path keeps a *simulated* leaking source precisely to prove the
+suspicion gate contains it. Either way, legit sites never reach a leaking path.
 
 > Still a small hand-built set — it validates behaviour, not real-world accuracy.
 
@@ -81,19 +85,27 @@ cert locally. The gate keeps every legit site away from the leaking path.
 
 Production default is **k-anonymity** (exact confirmation, zero FP); the Bloom
 filter remains the bench/dev fallback. This matters because a blocklist hit is
-deliberately **not** exemptable by the user allowlist (see below): a Bloom false
-positive (~0.1–0.2%) would be an unsilenceable permanent ban, so the production
-engine must have zero FP.
+deliberately hard to silence: the ordinary allowlist never exempts it — only
+the **reinforced override** (two explicit checkboxes on the interstitial)
+does. A Bloom false positive (~0.1–0.2%) would be recurring user-facing
+friction, so the production engine must have zero FP. The blocklist
+subsystem's single reference — binary format, feed sources, freshness,
+vetting, audit — is **`core/kanon/README.md`**.
 
-- `tools/build-kanon.ts` builds the two k-anonymity artifacts from the same
-  feeds: `dist/kanon/prefixes.json` (hash prefixes) and `dist/kanon/buckets.json`
-  (prefix → full hashes). Recommended production wiring bundles **both** locally
-  (zero FP, zero network — low-MB at a fresh 30-60-day feed window, refreshed
-  from static hosting); an `HttpConfirmer` backend holding the buckets is the
-  future option for multi-million-entry feeds (see `platform/chrome/README.md`).
+- `tools/build-kanon.ts` builds three k-anonymity artifacts from the real feed
+  union (alive-checked, `brands.legit`-vetted): `dist/kanon/kanon.bin` (the
+  CLIENT artifact — sorted 8-byte truncated hashes in a compact binary,
+  `core/kanon/binary.ts`; ~2.9 MB for the current 372k keys, ~12× smaller than
+  the old JSON pair), `dist/kanon/prefixes.json` (client DB of the HTTP
+  wiring) and `dist/kanon/buckets.json` (prefix → full hashes, backend).
+  Production wiring bundles **kanon.bin** locally (zero FP, zero network —
+  refreshed from static hosting, the remaining Phase 6 task); an
+  `HttpConfirmer` backend holding the buckets is the future option for
+  multi-million-entry feeds (see `core/kanon/README.md`).
 - `core/kanon/blocklist-kanon.ts` tests locally first (prefix match, no
   network); only on a match (~never on clean browsing) does it ask the
-  `Confirmer` for the bucket and confirm by **exact full-hash match**. The only
+  `Confirmer` for the bucket and confirm by **exact match** — full hash (JSON,
+  HTTP) or ≥ 8-byte truncation (kanon.bin, residual FP odds ~2^-64). The only
   thing that can ever leave the device is a 4-byte hash prefix shared by a huge
   anonymity set. `core/kanon/artifacts.ts` turns the parsed artifacts into
   `EngineDeps.kanon`, which `buildEngines` prefers over the Bloom filter.
@@ -128,8 +140,10 @@ dropped ~106 → 7 with the combined-system numbers unchanged.
 - `core/cert/score-cert.ts` turns facts into signals — pure and shared. A
   newborn or free-DV cert on an already-suspicious domain is what tips caution
   to block.
-- `core/cert/ct-source.ts` (`CtLogCertSource`) queries crt.sh by hostname on
-  Chrome. `mayLeakData = true`, so the orchestrator only runs it past the gate.
+- `core/cert/ct-source.ts` (`CtLogCertSource`) would query crt.sh by hostname.
+  **Not wired anywhere in production** — Chrome ships `NullCertSource` (zero
+  external requests, ever); the parser stays tested should that decision be
+  revisited, and would remain gated (`mayLeakData = true`).
 - `platform/firefox/local-cert-source.ts` reads the live cert via
   `getSecurityInfo`. `mayLeakData = false` — no extra request, no leak.
 - `core/engines/cert.ts` wraps whichever source is injected and, on the leaking
@@ -154,7 +168,7 @@ the exact error-analysis finding the hybrid char-CNN was built to chip away at.
   build the dataset; `tools/ingest-umbrella.ts` builds the legit list from the
   Cisco Umbrella top-1M (real hostnames WITH subdomains, vetted against Tranco —
   a bare-registrable legit corpus teaches the model "any subdomain => phishing",
-  see `remarques.md`); `tools/extract-features.ts` writes the training CSV and
+  see `train/README.md`); `tools/extract-features.ts` writes the training CSV and
   the shared bigram assets.
 - `train/train.py` trains LightGBM and exports `model.onnx` (browser) plus a
   JSON tree dump, asserting LightGBM ≡ ONNX ≡ TS-traversal on the holdout.
@@ -201,8 +215,8 @@ conceptually, mirrored on both sides and proven equal by a test:
   mean/std. `test/cnn-model.test.ts` asserts CnnModel ≈ PyTorch.
 
 So the same "two backends, one model, all cross-checked" discipline as LightGBM:
-PyTorch ≡ ONNX (Python) and CnnModel ≡ PyTorch (TS). See `CLAUDE.md` (task 4) for
-the full training command and the staged breakdown.
+PyTorch ≡ ONNX (Python) and CnnModel ≡ PyTorch (TS). See `train/README.md` for
+the full training commands.
 
 **Result** (disjoint test, realistic Umbrella-based corpus, precision ≥ 0.99):
 **CNN AUC 0.919, recall 0.463** (threshold 0.991, `EPOCHS=12`) vs LightGBM AUC
@@ -210,7 +224,7 @@ the full training command and the staged breakdown.
 features no longer separate, and the CNN (188 KB ONNX, ~48k params) is the only
 viable ML backend. Full combined system (`ML_MODEL=cnn`): precision 0.982 /
 recall 46.7 % / FPR 0.9 %. Earlier reports (AUC 0.964/0.936, recalls 0.814/0.765) were an artifact
-of the bare-registrable Tranco corpus — see `remarques.md` and the guard below.
+of the bare-registrable Tranco corpus — see `train/README.md` and the guard below.
 **The CNN is the default backend everywhere** (`loadModel`, `eval:system`,
 `evaluate.py`, `warning-preview`); LightGBM remains an explicit opt-in fallback
 (`ML_MODEL=lightgbm` / `MODEL=lightgbm`). Pick per run: `MODEL=both python3
@@ -247,17 +261,23 @@ core/                browser-agnostic, 100% unit-testable
     hash.ts             sha-256 + hash prefixes
     confirmer.ts        LocalConfirmer (offline) / HttpConfirmer (backend, prefix-only)
     blocklist-kanon.ts  local prefix filter + exact confirmation (zero FP)
+    binary.ts           kanon.bin codec — compact client artifact, searched in place
     artifacts.ts        parsed build-kanon artifacts -> EngineDeps.kanon
   engines/
     lookalike.ts        Phase 1 — REAL (tiered subdomain-brand, popularDomains-aware)
+    url-lure.ts         deterministic URL-lure rules (@ userinfo, IP literal, embedded redirect, exotic port)
     ml-lookalike.ts     Phase 4 — REAL (injected model; passes rawUrl for the CNN)
+    ml-url.ts           URL CNN — corroborative second ML engine (never blocks alone)
     blocklist.ts        Phase 2 — REAL (Bloom filter — bench/dev fallback)
     blocklist-kanon.ts  Phase 2 — REAL (k-anonymity — production default)
     cert.ts             Phase 3 — REAL (gated, injected CertSource)
     index.ts            engine factory per platform (kanon takes precedence over Bloom)
 tools/
   build-blocklist.ts  the "cron": feeds -> Bloom artifact (dist/)
-  build-kanon.ts      feeds -> dist/kanon/{prefixes,buckets}.json; kanon-server.ts = backend ref
+  build-kanon.ts      feeds -> dist/kanon/ (kanon.bin + JSON DBs); kanon-server.ts = backend ref
+  feed-vetting.ts     brands.legit rejection at build time (shared by both builders)
+  alive-check.ts      DNS liveness filter for the feeds (Cloudflare DoH — never contacts the sites)
+  kanon-audit.ts      scan/cure of the shipped artifact against poisoned feed entries
   gen-dataset.ts      synthetic dnstwist-style training data
   ingest-corpus.ts    real corpus -> dataset.jsonl (BALANCE=0 = imbalanced)
   ingest-umbrella.ts  Cisco Umbrella top-1M -> legit.txt (vetted vs Tranco, UNION_TRANCO)
@@ -268,11 +288,11 @@ train/               train.py + evaluate.py (LightGBM); train_cnn.py + char_enco
 platform/shared/     onnx-classifier.ts (LightGBM) + onnx-cnn-classifier.ts (CNN), via onnxruntime-web;
                      user-allowlist.ts (storage.local-backed allowlist, sync in-memory mirror);
                      warning.ts (block -> interstitial params); surface.ts (badge/banner/popup glue)
-platform/chrome/     MV3 glue; cert via core CtLogCertSource (Phase 4: offscreen ML)
+platform/chrome/     MV3 glue; NO cert source (NullCertSource); pure-TS CnnModel
 platform/firefox/    local-cert-source.ts (getSecurityInfo); blocking webRequest
 ui/                  Phase 5 brut renderers: warning.* (interstitial), banner.* (caution), popup.*
 eval/                labeled set + metrics + runner; load-legit.ts = loadPopularDomains
-                     (Tranco top-100k minus PSL-private wildcard hosts)
+                     (Tranco top-100k minus PSL-private wildcard hosts minus abused hosters)
 test/                unit tests incl. ml, cnn-encoding (TS≡Python), cnn-model (TS≡PyTorch)
 ```
 
@@ -289,10 +309,17 @@ When the user vouches for a registrable domain (eTLD+1), the orchestrator applie
 an **asymmetric bypass**: it skips every engine flagged
 `bypassableByAllowlist` — the *suspicion* engines (lookalike, ml-lookalike,
 cert) — but still runs the *certainty* engines (blocklist / blocklist-kanon,
-flagged `false`). So the user can silence a guess ("stop *warning* me about this
-site"), never a confirmed verdict. If an allowlisted domain later shows up in a
+flagged `false`). So one click silences a guess ("stop *warning* me about this
+site"), never a confirmed verdict: if an allowlisted domain later shows up in a
 known-phishing feed it still blocks, with `Verdict.userAllowlisted = true` so the
 warning page can say "you approved this site, but it is now flagged as malicious".
+
+Trust is **two-tier** (2026-07-05): a second, reinforced level
+(`hasBlocklistOverride`, granted behind two explicit checkboxes on the
+interstitial) durably silences the blocklist too — the user *can* override a
+confirmed verdict, but only through that extra friction. One curated exception
+sits above everything: a registrable in `brands.legit` can never be blocked by
+the blocklist at all (see `core/kanon/README.md` for the full trust hierarchy).
 
 The allowlist is injected into `evaluateUrl` (optional 4th arg); the eval and
 tests don't inject one, so detection numbers are unchanged. Storage is
@@ -317,8 +344,11 @@ Firefox first), an in-memory `Set` mirror kept in sync via `storage.onChanged` s
   80k-legit test) + k-anonymity blocklist as the production default. Remaining FP
   backlog: real brand domains missing from `brands.legit` (googlemail.com,
   microsoftonline.cn…) behind ~90 pre-existing typosquat FPs.
-- **Phase 6 — distribution**: Chrome Web Store + AMO, minimal permissions,
-  explicit "no browsing data leaves your machine" privacy policy.
+- **Phase 6 — distribution** (in progress): the compact client blocklist
+  (`kanon.bin`) is done; remaining — feed-freshness pipeline + static hosting,
+  in-extension blocklist updates, store packaging (minimal permissions,
+  explicit "no browsing data leaves your machine" privacy policy, licence,
+  lint). Task list in `CLAUDE.md`.
 
 ## Notes
 

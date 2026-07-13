@@ -47,6 +47,24 @@ export function decide(
   };
 }
 
+/**
+ * Ré-évalue un verdict déjà rendu avec des signaux arrivés APRÈS coup (les
+ * signaux DOM post-chargement — cf. core/engines/dom-signals.ts). Le noisy-OR
+ * étant monotone, ajouter des signaux ne peut que faire MONTER le score : un
+ * verdict existant n'est jamais dégradé. Les marqueurs hors-scoring
+ * (userAllowlisted) sont préservés.
+ */
+export function corroborate(
+  verdict: Verdict,
+  extra: Signal[],
+  cfg: ScoreConfig = DEFAULT_CONFIG,
+): Verdict {
+  if (extra.length === 0) return verdict;
+  const updated = decide(verdict.url, [...verdict.signals, ...extra], cfg);
+  if (verdict.userAllowlisted) updated.userAllowlisted = true;
+  return updated;
+}
+
 function clamp01(x: number): number {
   if (Number.isNaN(x)) return 0;
   return Math.max(0, Math.min(1, x));

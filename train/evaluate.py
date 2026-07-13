@@ -40,8 +40,19 @@ sys.path.insert(0, os.path.join(ROOT, "train"))  # for char_encoding (CNN path)
 TEST_CSV = os.environ.get("TEST_CSV", os.path.join(DATA, "features.test.csv"))
 TEST_URLS = os.environ.get("TEST_URLS", os.path.join(DATA, "dataset.test.jsonl"))
 PRECISION_TARGET = float(os.environ.get("PRECISION_TARGET", "0.99"))
+# Cibles de précision des modes de protection (réglage popup, décisions 2026-07-08) :
+# high = Renforcée (rappel d'abord, précision ≥ 0.97) ; medium = PRECISION_TARGET ;
+# low = Réduite PARTAGE le seuil de déploiement — mode « cap seul » : au-dessus de
+# 0.99 la sigmoïde sature, une hausse de seuil sacrifie ~32 vrais positifs par FP
+# évité SANS retirer les FP saturés (les seuls qui déclenchent l'interstitiel) ;
+# c'est le plafond de sévérité de ml-lookalike.ts qui définit le mode, pas le
+# seuil. Écrites dans *_meta.json sous `thresholds`.
+SEVERITY_TARGET_HIGH = float(os.environ.get("SEVERITY_TARGET_HIGH", "0.97"))
 MODEL = os.environ.get("MODEL", "cnn").lower()  # cnn (défaut) | lightgbm | both
 CNN_BATCH = int(os.environ.get("CNN_BATCH", "4096"))
+# Famille d'artefacts CNN : cnn (hostname, défaut) | cnn_url (CNN URL). La longueur
+# d'encodage vient de la méta de la famille (max_url_len), jamais d'une constante.
+CNN_PREFIX = os.environ.get("CNN_PREFIX", "cnn")
 
 
 def load_csv(path):
@@ -68,21 +79,44 @@ def report_at(threshold, y, proba, label):
 # Probabilities — one function per model, fully independent
 # --------------------------------------------------------------------------- #
 def lightgbm_proba(X):
+    """Returns (proba, raw margins). The raw margin is the pre-sigmoid logit —
+    kept because past the deploy threshold the sigmoid saturates (p≈1.00), so
+    only the logit still ranks hits (P4: UI shows a percentile, never raw p)."""
     import lightgbm as lgb
     booster = lgb.Booster(model_file=os.path.join(ART, "model.txt"))
-    return booster.predict(X)
+    return booster.predict(X), booster.predict(X, raw_score=True)
+
+
+def _cnn_session_with_logit(onnx_path):
+    """InferenceSession on the deployment graph, with the pre-sigmoid tensor
+    appended as an extra output. No new artifact, no second implementation: the
+    logit comes from the very graph we ship. Returns (session, has_logit)."""
+    import onnxruntime as ort
+    try:
+        import onnx
+        m = onnx.load(onnx_path)
+        sigmoids = [n for n in m.graph.node if n.op_type == "Sigmoid"]
+        if len(sigmoids) == 1:
+            logit_name = sigmoids[0].input[0]
+            m.graph.output.append(
+                onnx.helper.make_tensor_value_info(logit_name, onnx.TensorProto.FLOAT, None))
+            return ort.InferenceSession(m.SerializeToString()), True
+        print(f"  ! {len(sigmoids)} noeuds Sigmoid dans le graphe — logits non extraits")
+    except Exception as e:  # graceful: percentiles are an optional extra
+        print(f"  ! extraction du logit impossible ({e}) — percentiles non écrits")
+    return ort.InferenceSession(onnx_path), False
 
 
 def cnn_proba(X, feature_names, y):
     """CNN hybride: encode URLs (same contract as training) + standardize the 19
-    features with the saved stats, then run onnxruntime on model_cnn.onnx."""
-    import onnxruntime as ort
+    features with the saved stats, then run onnxruntime on the family's ONNX.
+    Returns (proba, logits) — logits None if the graph had no lone Sigmoid."""
     from char_encoding import encode_url, MAX_URL_LEN
 
-    meta_path = os.path.join(ART, "cnn_meta.json")
-    onnx_path = os.path.join(ART, "model_cnn.onnx")
+    meta_path = os.path.join(ART, f"{CNN_PREFIX}_meta.json")
+    onnx_path = os.path.join(ART, f"model_{CNN_PREFIX}.onnx")
     if not (os.path.exists(meta_path) and os.path.exists(onnx_path)):
-        raise SystemExit("  ! CNN artifacts manquants (cnn_meta.json / model_cnn.onnx) — lancer train_cnn.py")
+        raise SystemExit(f"  ! CNN artifacts manquants ({CNN_PREFIX}_meta.json / model_{CNN_PREFIX}.onnx) — lancer train_cnn.py")
     meta = json.load(open(meta_path))
 
     # Feature order MUST match what the CNN was trained on, or standardization
@@ -110,23 +144,27 @@ def cnn_proba(X, feature_names, y):
     Xs = ((X.astype(np.float32) - mean) / std).astype(np.float32)
 
     n = len(urls)
-    C = np.empty((n, MAX_URL_LEN), dtype=np.int32)
+    url_len = int(meta.get("max_url_len", MAX_URL_LEN))
+    C = np.empty((n, url_len), dtype=np.int32)
     for i, u in enumerate(urls):
-        C[i] = encode_url(u)
+        C[i] = encode_url(u, url_len)
 
-    sess = ort.InferenceSession(onnx_path)
+    sess, has_logit = _cnn_session_with_logit(onnx_path)
     proba = np.empty(n, dtype=np.float64)
+    logits = np.empty(n, dtype=np.float64) if has_logit else None
     for s in range(0, n, CNN_BATCH):
         e = min(n, s + CNN_BATCH)
-        out = sess.run(None, {"char_input": C[s:e], "feat_input": Xs[s:e]})[0].reshape(-1)
-        proba[s:e] = out
-    return proba
+        out = sess.run(None, {"char_input": C[s:e], "feat_input": Xs[s:e]})
+        proba[s:e] = out[0].reshape(-1)
+        if has_logit:
+            logits[s:e] = out[1].reshape(-1)
+    return proba, logits
 
 
 # --------------------------------------------------------------------------- #
 # Evaluation — same logic for any model; writes ONLY its own files
 # --------------------------------------------------------------------------- #
-def evaluate_model(name, y, proba, meta_path, pr_curve_path):
+def evaluate_model(name, y, proba, meta_path, pr_curve_path, logits=None):
     auc = roc_auc_score(y, proba)
     print(f"\n=== {name} ===")
     print(f"  test set: n={len(y)}  positives={int(y.sum())}  AUC={auc:.3f}")
@@ -136,25 +174,72 @@ def evaluate_model(name, y, proba, meta_path, pr_curve_path):
 
     prec, rec, thr = precision_recall_curve(y, proba)
     prec, rec = prec[:-1], rec[:-1]  # align: len(thr) == len(prec) - 1
+
+    def threshold_at(target):
+        """Max-recall threshold at precision >= target, or None if unreachable."""
+        okt = prec >= target
+        if not okt.any():
+            return None
+        return float(thr[int(np.argmax(np.where(okt, rec, -1)))])
+
     ok = prec >= PRECISION_TARGET
     deploy = {"deploy_thr": None, "precision": None, "recall": None, "fpr": None}
+    meta_updates = {}
     if ok.any():
-        idx = int(np.argmax(np.where(ok, rec, -1)))  # max recall among precise-enough thresholds
-        deploy_thr = float(thr[idx])
+        deploy_thr = threshold_at(PRECISION_TARGET)
         m = report_at(deploy_thr, y, proba, f"precision>={PRECISION_TARGET:g}, max recall")
         deploy = {"deploy_thr": deploy_thr, **{k: m[k] for k in ("precision", "recall", "fpr")}}
-        # evaluate.py is the authority on the deploy threshold. Read-modify-write
-        # so we touch ONLY this model's threshold and preserve every other field.
-        if os.path.exists(meta_path):
-            meta = json.load(open(meta_path))
-            meta["threshold"] = deploy_thr
-            with open(meta_path, "w") as f:
-                json.dump(meta, f)
-            print(f"  => seuil de déploiement {deploy_thr:.6f} écrit dans {os.path.basename(meta_path)}")
-        else:
-            print(f"  ! {os.path.basename(meta_path)} absent — seuil non persisté")
+        meta_updates["threshold"] = deploy_thr
     else:
         print(f"\n  no threshold reaches precision {PRECISION_TARGET:g} on this set")
+
+    # Protection utilisateur (popup, phishguard.severity) : un point de
+    # fonctionnement par mode, MÊME cycle de vie que le seuil (recalculé/réécrit
+    # à chaque réentraînement — jamais en dur côté TS). medium = le seuil de
+    # déploiement ci-dessus ; low (Réduite) = MÊME seuil, le mode n'existe que par
+    # le cap de ml-lookalike.ts (cf. commentaire des cibles) ; high (Renforcée)
+    # vise le rappel. Un mode inatteignable est OMIS (repli sur `threshold`).
+    sev_thresholds = {}
+    for mode, target in (("high", SEVERITY_TARGET_HIGH),):
+        t = threshold_at(target)
+        if t is None:
+            print(f"  ! severity {mode}: precision {target:g} inatteignable — mode omis")
+            continue
+        report_at(t, y, proba, f"severity {mode} (precision>={target:g})")
+        sev_thresholds[mode] = t
+    if deploy["deploy_thr"] is not None:
+        sev_thresholds["medium"] = deploy["deploy_thr"]
+        sev_thresholds["low"] = deploy["deploy_thr"]  # cap seul — seuil partagé
+    if sev_thresholds:
+        meta_updates["thresholds"] = sev_thresholds
+
+    # P4 : percentiles P1..P99 du logit sur les PHISHING du test. Le seul chiffre
+    # affichable ("signal plus élevé que N % des hameçonnages connus") — au-delà
+    # du seuil la proba sature à ~1.00 et ne classe plus rien. Même cycle de vie
+    # que le seuil : recalculé et réécrit ici à chaque réentraînement.
+    if logits is not None:
+        pcts = np.percentile(np.asarray(logits, dtype=np.float64)[y == 1], np.arange(1, 100))
+        meta_updates["logit_percentiles"] = [round(float(v), 6) for v in pcts]
+
+    if meta_updates:
+        # evaluate.py is the authority on threshold + percentiles. Read-modify-
+        # write so we touch ONLY this model's fields and preserve every other.
+        if os.path.exists(meta_path):
+            meta = json.load(open(meta_path))
+            meta.update(meta_updates)
+            with open(meta_path, "w") as f:
+                json.dump(meta, f)
+            wrote = []
+            if "threshold" in meta_updates:
+                wrote.append(f"seuil {meta_updates['threshold']:.6f}")
+            if "thresholds" in meta_updates:
+                sev = meta_updates["thresholds"]
+                wrote.append("thresholds {" + ", ".join(f"{k} {v:.4f}" for k, v in sorted(sev.items())) + "}")
+            if "logit_percentiles" in meta_updates:
+                wrote.append("logit_percentiles (P1..P99)")
+            print(f"  => écrit dans {os.path.basename(meta_path)} : {' + '.join(wrote)}")
+        else:
+            print(f"  ! {os.path.basename(meta_path)} absent — seuil/percentiles non persistés")
 
     f1s = 2 * prec * rec / np.clip(prec + rec, 1e-9, None)
     report_at(float(thr[int(np.argmax(f1s))]), y, proba, "max F1")
@@ -181,14 +266,20 @@ def main():
     summaries = []
 
     if MODEL in ("lightgbm", "both"):
+        proba, raw = lightgbm_proba(X)
         summaries.append(evaluate_model(
-            "LightGBM", y, lightgbm_proba(X),
-            os.path.join(ART, "model_meta.json"), os.path.join(ART, "pr_curve.csv")))
+            "LightGBM", y, proba,
+            os.path.join(ART, "model_meta.json"), os.path.join(ART, "pr_curve.csv"),
+            logits=raw))
 
     if MODEL in ("cnn", "both"):
+        proba, logits = cnn_proba(X, feature_names, y)
+        name = "CNN hybride" if CNN_PREFIX == "cnn" else f"CNN hybride ({CNN_PREFIX})"
         summaries.append(evaluate_model(
-            "CNN hybride", y, cnn_proba(X, feature_names, y),
-            os.path.join(ART, "cnn_meta.json"), os.path.join(ART, "cnn_pr_curve.csv")))
+            name, y, proba,
+            os.path.join(ART, f"{CNN_PREFIX}_meta.json"),
+            os.path.join(ART, f"{CNN_PREFIX}_pr_curve.csv"),
+            logits=logits))
 
     if len(summaries) > 1:
         print(f"\n=== comparaison (test disjoint, précision >= {PRECISION_TARGET:g}) ===")

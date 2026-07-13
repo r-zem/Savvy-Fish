@@ -3,7 +3,9 @@ import {
   BackgroundController,
   type AllowlistApi,
   type BrowserAdapter,
+  type PauseApi,
 } from "../platform/shared/background.js";
+import { PAUSE_DURATION_MS } from "../platform/shared/pause.js";
 import type { Engine, NormalizedTarget, Signal } from "../core/types.js";
 
 // Unit tests of the shared background controller against a fake browser
@@ -29,6 +31,8 @@ function makeEngine(
 // severity × weight: 0.9025 -> block (≥ 0.75) ; 0.48 -> caution (≥ 0.4).
 const blockSignal: Signal = { engine: "e", kind: "lookalike.typosquat", severity: 0.95, weight: 0.95, detail: "d" };
 const cautionSignal: Signal = { engine: "e", kind: "lookalike.combosquat", severity: 0.6, weight: 0.8, detail: "d" };
+// A real blocklist (certainty) match — drives the interstitial's reinforced path.
+const blocklistSignal: Signal = { engine: "blocklist", kind: "blocklist.feed_match", severity: 0.95, weight: 0.95, detail: "d" };
 
 interface FakeBrowser {
   adapter: BrowserAdapter;
@@ -61,18 +65,49 @@ function makeBrowser(opts: { goBackFails?: boolean } = {}): FakeBrowser {
 }
 
 function makeAllowlist(...domains: string[]): AllowlistApi {
-  const set = new Set(domains);
+  const trust = new Set(domains);
+  const override = new Set<string>();
   return {
-    has: (d) => set.has(d),
-    list: () => [...set].sort(),
-    add: async (d) => void set.add(d),
-    remove: async (d) => void set.delete(d),
+    has: (d) => trust.has(d) || override.has(d),
+    hasBlocklistOverride: (d) => override.has(d),
+    list: () => [...new Set([...trust, ...override])].sort(),
+    add: async (d) => void trust.add(d),
+    addOverride: async (d) => void override.add(d),
+    remove: async (d) => void (trust.delete(d), override.delete(d)),
+    exportData: () => ({ trusted: [...trust].sort(), overrides: [...override].sort() }),
+    importData: async (data) => {
+      const fresh = [...new Set([...data.trusted, ...data.overrides])].filter(
+        (d) => !trust.has(d) && !override.has(d),
+      );
+      for (const d of data.trusted) trust.add(d);
+      for (const d of data.overrides) override.add(d);
+      return fresh.length;
+    },
+    clear: async () => {
+      trust.clear();
+      override.clear();
+    },
   };
 }
 
-function controllerWith(engines: Engine[], browser = makeBrowser(), allowlist = makeAllowlist()) {
+// In-memory PauseApi (the real PauseState is covered by test/pause.test.ts).
+function makePause(until = 0): PauseApi {
+  const state = { until };
   return {
-    controller: new BackgroundController({ engines, allowlist, adapter: browser.adapter }),
+    pausedUntil: () => (state.until > Date.now() ? state.until : 0),
+    pause: async () => (state.until = Date.now() + PAUSE_DURATION_MS),
+    resume: async () => void (state.until = 0),
+  };
+}
+
+function controllerWith(
+  engines: Engine[],
+  browser = makeBrowser(),
+  allowlist = makeAllowlist(),
+  pause?: PauseApi,
+) {
+  return {
+    controller: new BackgroundController({ engines, allowlist, adapter: browser.adapter, pause }),
     browser,
     allowlist,
   };
@@ -228,7 +263,7 @@ describe("allowlist messages", () => {
 
   it("a CERTAINTY engine still blocks an allowlisted domain, and the warning says so", async () => {
     const { controller } = controllerWith(
-      [makeEngine("blocklist", { signals: [blockSignal], bypassable: false })],
+      [makeEngine("blocklist", { signals: [blocklistSignal], bypassable: false })],
       makeBrowser(),
       makeAllowlist("paypa1-login.top"),
     );
@@ -236,6 +271,344 @@ describe("allowlist messages", () => {
     expect(redirect).not.toBeNull();
     const q = new URLSearchParams(redirect!.split("?")[1]);
     expect(q.get("allowlisted")).toBe("1"); // ui/warning.js shows the blunt variant
+    expect(q.get("blocklisted")).toBe("1"); // ...and reveals the reinforced override
+  });
+
+  it("blocklisted=1 only when a blocklist match caused the block (suspicion -> 0)", async () => {
+    const { controller } = controllerWith([makeEngine("e", { signals: [blockSignal] })]);
+    const redirect = await controller.onNavigation(1, PHISH);
+    const q = new URLSearchParams(redirect!.split("?")[1]);
+    expect(q.get("blocklisted")).toBe("0"); // pure suspicion block -> ordinary trust button
+  });
+
+  it("override-add force-trusts past a blocklist match; re-navigation then passes", async () => {
+    const { controller, browser, allowlist } = controllerWith([
+      makeEngine("blocklist", { signals: [blocklistSignal], bypassable: false }),
+    ]);
+    await controller.onNavigation(1, PHISH); // blocks
+    await controller.onMessage(
+      { type: "phishguard:allowlist-override-add", domain: "paypa1-login.top", url: PHISH },
+      1,
+    );
+    expect(allowlist.hasBlocklistOverride("paypa1-login.top")).toBe(true);
+    expect(browser.calls).toContain(`update:1:${PHISH}`);
+    // Re-navigation: the certainty engine is now silenced -> ok, no warning.
+    expect(await controller.onNavigation(1, PHISH)).toBeNull();
+    expect(browser.badges.get(1)).toBe("✓");
+  });
+
+  it("ordinary trust does NOT silence the blocklist (asymmetry preserved)", async () => {
+    const { controller, allowlist } = controllerWith([
+      makeEngine("blocklist", { signals: [blocklistSignal], bypassable: false }),
+    ]);
+    await controller.onNavigation(1, PHISH);
+    await controller.onMessage(
+      { type: "phishguard:allowlist-add", domain: "paypa1-login.top", url: PHISH },
+      1,
+    );
+    expect(allowlist.has("paypa1-login.top")).toBe(true);
+    expect(allowlist.hasBlocklistOverride("paypa1-login.top")).toBe(false);
+    // Still blocks on re-navigation: ordinary trust never exempts the blocklist.
+    expect(await controller.onNavigation(1, PHISH)).not.toBeNull();
+  });
+});
+
+describe("allowlist tools — export / import / clear (popup list tools)", () => {
+  it("export wraps both tiers in a self-describing envelope", async () => {
+    const allowlist = makeAllowlist("b.com", "a.com");
+    await allowlist.addOverride("forced.com");
+    const { controller } = controllerWith([makeEngine("e")], makeBrowser(), allowlist);
+    const doc = await controller.onMessage({ type: "phishguard:allowlist-export" });
+    expect(doc).toMatchObject({
+      format: "phishguard-allowlist",
+      version: 1,
+      trusted: ["a.com", "b.com"],
+      overrides: ["forced.com"],
+    });
+    expect(typeof (doc as { exportedAt: string }).exportedAt).toBe("string");
+  });
+
+  it("import merges a valid file (tiers preserved, entries lowercased) and counts the new ones", async () => {
+    const { controller, allowlist } = controllerWith(
+      [makeEngine("e")],
+      makeBrowser(),
+      makeAllowlist("a.com"),
+    );
+    const res = await controller.onMessage({
+      type: "phishguard:allowlist-import",
+      data: {
+        format: "phishguard-allowlist",
+        version: 1,
+        trusted: ["a.com", "B.com"],
+        overrides: ["forced.com"],
+      },
+    });
+    expect(res).toEqual({ added: 2 }); // a.com was already trusted
+    expect(allowlist.has("a.com")).toBe(true); // never removes
+    expect(allowlist.has("b.com")).toBe(true);
+    expect(allowlist.hasBlocklistOverride("forced.com")).toBe(true); // tier survives the trip
+  });
+
+  it("import rejects anything that is not an allowlist export (undefined -> the popup says invalid)", async () => {
+    const { controller, allowlist } = controllerWith([makeEngine("e")]);
+    for (const bad of [null, 42, "x", [], {}, { name: "package.json" }, { trusted: "a.com" }]) {
+      expect(
+        await controller.onMessage({ type: "phishguard:allowlist-import", data: bad }),
+      ).toBeUndefined();
+    }
+    expect(allowlist.list()).toEqual([]); // nothing slipped in
+  });
+
+  it("clear empties the list (both tiers)", async () => {
+    const allowlist = makeAllowlist("a.com");
+    await allowlist.addOverride("forced.com");
+    const { controller } = controllerWith([makeEngine("e")], makeBrowser(), allowlist);
+    expect(await controller.onMessage({ type: "phishguard:allowlist-clear" })).toBe(true);
+    expect(await controller.onMessage({ type: "phishguard:allowlist-list" })).toEqual([]);
+    expect(allowlist.hasBlocklistOverride("forced.com")).toBe(false);
+  });
+});
+
+describe("check-url — the popup's check-an-address bar", () => {
+  it("evaluates a typed URL through the navigation pipeline, with ZERO side effects", async () => {
+    const { controller, browser } = controllerWith([makeEngine("e", { signals: [blockSignal] })]);
+    const res = await controller.onMessage({ type: "phishguard:check-url", url: PHISH });
+    expect(res).toMatchObject({ level: "block", domain: "paypa1-login.top", detail: "d", engine: "e" });
+    expect((res as { reason: string }).reason).not.toBe("");
+    // No badge, no navigation, no cached verdict (the active tab still reads ok).
+    expect(browser.calls).toHaveLength(0);
+    const state = await controller.onMessage({ type: "phishguard:get-state" });
+    expect(state).toMatchObject({ level: "ok", domain: "" });
+  });
+
+  it("prepends https:// to a schemeless input", async () => {
+    const { controller } = controllerWith([makeEngine("e", { signals: [blockSignal] })]);
+    const res = await controller.onMessage({ type: "phishguard:check-url", url: " paypa1-login.top/verify " });
+    expect(res).toMatchObject({ level: "block", domain: "paypa1-login.top" });
+  });
+
+  it("clean URL -> ok with an empty reason", async () => {
+    const { controller } = controllerWith([makeEngine("e")]);
+    const res = await controller.onMessage({ type: "phishguard:check-url", url: CLEAN });
+    expect(res).toMatchObject({ level: "ok", domain: "example.com", reason: "" });
+  });
+
+  it("unevaluable input -> {level:'invalid'} (never undefined: the popup must tell it apart from a dead background)", async () => {
+    const { controller } = controllerWith([makeEngine("e")]);
+    for (const bad of ["", "   ", "ftp://example.com/x", "not a url", "localhost"]) {
+      expect(await controller.onMessage({ type: "phishguard:check-url", url: bad })).toEqual({ level: "invalid" });
+    }
+    // Malformed message (no url) stays undefined per the contract.
+    expect(await controller.onMessage({ type: "phishguard:check-url" })).toBeUndefined();
+  });
+
+  it("honours the allowlist asymmetry: suspicion silenced, blocklist still hits", async () => {
+    const allowlist = makeAllowlist("paypa1-login.top");
+    const suspicion = controllerWith([makeEngine("e", { signals: [blockSignal] })], makeBrowser(), allowlist);
+    expect(
+      await suspicion.controller.onMessage({ type: "phishguard:check-url", url: PHISH }),
+    ).toMatchObject({ level: "ok" });
+
+    const certainty = controllerWith(
+      [makeEngine("blocklist", { signals: [blocklistSignal], bypassable: false })],
+      makeBrowser(),
+      makeAllowlist("paypa1-login.top"),
+    );
+    expect(
+      await certainty.controller.onMessage({ type: "phishguard:check-url", url: PHISH }),
+    ).toMatchObject({ level: "block" });
+  });
+});
+
+describe("pause temporaire — tout suspendu 24 h, reprise auto", () => {
+  it("phishguard:pause suspend TOUT (blocklist comprise), badge nettoyé ; pause-clear reprend", async () => {
+    const { controller, browser } = controllerWith(
+      [makeEngine("blocklist", { signals: [blocklistSignal], bypassable: false })],
+      makeBrowser(),
+      makeAllowlist(),
+      makePause(),
+    );
+    await controller.onNavigation(1, PHISH); // bloque avant la pause
+    expect(browser.badges.get(1)).toBe("✕");
+
+    const res = await controller.onMessage({ type: "phishguard:pause" });
+    expect(res).toMatchObject({ durationMs: PAUSE_DURATION_MS });
+    const until = (res as { until: number }).until;
+    expect(until).toBeGreaterThan(Date.now());
+    expect(until).toBeLessThanOrEqual(Date.now() + PAUSE_DURATION_MS);
+
+    // En pause : même le moteur de CERTITUDE ne tourne pas — la pause remplace
+    // la désinstallation, pas l'allowlist (aucune asymétrie ici).
+    expect(await controller.onNavigation(1, PHISH)).toBeNull();
+    expect(browser.badges.has(1)).toBe(false); // « rien vérifié », pas « rien trouvé »
+    const state = await controller.onMessage({ type: "phishguard:get-state" }, 1);
+    expect(state).toMatchObject({ level: "ok" });
+
+    expect(await controller.onMessage({ type: "phishguard:pause-clear" })).toBe(true);
+    expect(await controller.onNavigation(1, PHISH)).not.toBeNull(); // protection de retour
+  });
+
+  it("échéance passée = reprise automatique, sans message ni timer", async () => {
+    const { controller } = controllerWith(
+      [makeEngine("e", { signals: [blockSignal] })],
+      makeBrowser(),
+      makeAllowlist(),
+      makePause(Date.now() - 1), // pause expirée
+    );
+    expect(await controller.onNavigation(1, PHISH)).not.toBeNull();
+  });
+
+  it("check-url reste actif pendant la pause (démarche explicite de l'utilisateur)", async () => {
+    const pause = makePause();
+    const { controller } = controllerWith(
+      [makeEngine("e", { signals: [blockSignal] })],
+      makeBrowser(),
+      makeAllowlist(),
+      pause,
+    );
+    await controller.onMessage({ type: "phishguard:pause" });
+    expect(
+      await controller.onMessage({ type: "phishguard:check-url", url: PHISH }),
+    ).toMatchObject({ level: "block" });
+  });
+
+  it("pause-state rapporte l'échéance et la durée ; sans PauseApi les messages répondent undefined", async () => {
+    const paused = controllerWith([makeEngine("e")], makeBrowser(), makeAllowlist(), makePause());
+    expect(await paused.controller.onMessage({ type: "phishguard:pause-state" })).toEqual({
+      until: 0,
+      durationMs: PAUSE_DURATION_MS,
+    });
+    await paused.controller.onMessage({ type: "phishguard:pause" });
+    const state = await paused.controller.onMessage({ type: "phishguard:pause-state" });
+    expect((state as { until: number }).until).toBeGreaterThan(Date.now());
+
+    const without = controllerWith([makeEngine("e")]); // pas de PauseApi (éval, vieux tests)
+    for (const type of ["phishguard:pause", "phishguard:pause-clear", "phishguard:pause-state"]) {
+      expect(await without.controller.onMessage({ type })).toBeUndefined();
+    }
+  });
+});
+
+describe("dom-facts — sondage DOM corroboratif (suggestion #1)", () => {
+  // 0.36 = franchit la porte privacy (0.35) sans atteindre caution (0.4).
+  const gateSignal: Signal = { engine: "e", kind: "lure.redirect", severity: 0.45, weight: 0.8, detail: "d" };
+  // Faits DOM comme ui/banner.js les collecte sur la page PHISH.
+  const formFacts = { title: "", passwordFormActions: ["https://evil-collect.top/gate.php"] };
+  const titleFacts = { title: "Connexion PayPal", passwordFormActions: [] };
+
+  it("caution + formulaire étranger → promotion en block : badge rouge et interstitiel", async () => {
+    const { controller, browser } = controllerWith([makeEngine("e", { signals: [cautionSignal] })]);
+    await controller.onNavigation(1, PHISH);
+    // La bannière apprend par get-state que le background veut les faits DOM.
+    const state = await controller.onMessage({ type: "phishguard:get-state" }, 1);
+    expect(state).toMatchObject({ level: "caution", wantDomFacts: true });
+
+    const fresh = await controller.onMessage(
+      { type: "phishguard:dom-facts", url: PHISH, facts: formFacts },
+      1,
+    );
+    expect(fresh).toMatchObject({ level: "block" }); // 0.48 ⊕ 0.56 = 0.771
+    expect(browser.badges.get(1)).toBe("✕");
+    expect(browser.calls.some((c) => c.startsWith(`update:1:${EXT}ui/warning.html?`))).toBe(true);
+    // Corroboré et bloqué : plus jamais re-sondé.
+    expect((fresh as { wantDomFacts?: boolean }).wantDomFacts).toBeUndefined();
+  });
+
+  it("porte franchie sans caution : le titre-marque promeut ok → caution (bannière), sans redirect", async () => {
+    const { controller, browser } = controllerWith([makeEngine("e", { signals: [gateSignal] })]);
+    await controller.onNavigation(1, PHISH);
+    expect(browser.badges.get(1)).toBe("✓"); // 0.36 : sous caution, mais sondable
+    const state = await controller.onMessage({ type: "phishguard:get-state" }, 1);
+    expect(state).toMatchObject({ level: "ok", wantDomFacts: true });
+
+    const fresh = await controller.onMessage(
+      { type: "phishguard:dom-facts", url: PHISH, facts: titleFacts },
+      1,
+    );
+    expect(fresh).toMatchObject({ level: "caution" }); // 0.36 ⊕ 0.40 = 0.616
+    expect(browser.badges.get(1)).toBe("!");
+    expect(browser.calls.some((c) => c.startsWith("update:"))).toBe(false);
+  });
+
+  it("page saine : jamais sondée, et des faits non sollicités sont ignorés", async () => {
+    const { controller, browser } = controllerWith([makeEngine("e")]);
+    await controller.onNavigation(1, CLEAN);
+    const state = await controller.onMessage({ type: "phishguard:get-state" }, 1);
+    expect((state as { wantDomFacts?: boolean }).wantDomFacts).toBeUndefined();
+
+    const fresh = await controller.onMessage(
+      { type: "phishguard:dom-facts", url: CLEAN, facts: formFacts },
+      1,
+    );
+    expect(fresh).toMatchObject({ level: "ok" });
+    expect(browser.badges.get(1)).toBe("✓");
+  });
+
+  it("idempotent : un doublon du message ne regonfle pas le noisy-OR", async () => {
+    const { controller, browser } = controllerWith([makeEngine("e", { signals: [cautionSignal] })]);
+    await controller.onNavigation(1, PHISH);
+    const first = await controller.onMessage(
+      { type: "phishguard:dom-facts", url: PHISH, facts: titleFacts },
+      1,
+    );
+    expect(first).toMatchObject({ level: "caution" }); // 0.48 ⊕ 0.40 = 0.688
+    expect((first as { wantDomFacts?: boolean }).wantDomFacts).toBeUndefined(); // déjà corroboré
+
+    const second = await controller.onMessage(
+      { type: "phishguard:dom-facts", url: PHISH, facts: titleFacts },
+      1,
+    );
+    expect(second).toMatchObject({ level: "caution" }); // regonflé, ce serait 0.813 = block
+    expect(browser.calls.some((c) => c.startsWith("update:"))).toBe(false);
+  });
+
+  it("message périmé (le tab a navigué depuis) ou malformé : ignoré", async () => {
+    const { controller, browser } = controllerWith([makeEngine("e", { signals: [cautionSignal] })]);
+    await controller.onNavigation(1, PHISH);
+    for (const msg of [
+      { type: "phishguard:dom-facts", url: CLEAN, facts: formFacts }, // autre URL
+      { type: "phishguard:dom-facts", url: PHISH, facts: 42 },
+      { type: "phishguard:dom-facts", url: PHISH, facts: {} },
+      { type: "phishguard:dom-facts", facts: formFacts }, // pas d'url
+    ]) {
+      expect(await controller.onMessage(msg, 1)).toMatchObject({ level: "caution" });
+    }
+    expect(browser.calls.some((c) => c.startsWith("update:"))).toBe(false);
+    // Sans tab émetteur (popup) : pas un flux légitime → undefined.
+    expect(
+      await controller.onMessage({ type: "phishguard:dom-facts", url: PHISH, facts: formFacts }),
+    ).toBeUndefined();
+  });
+
+  it("domaine approuvé entre le verdict et les faits : corroboration refusée", async () => {
+    const { controller, browser, allowlist } = controllerWith([
+      makeEngine("e", { signals: [cautionSignal] }),
+    ]);
+    await controller.onNavigation(1, PHISH);
+    await allowlist.add("paypa1-login.top");
+    const fresh = await controller.onMessage(
+      { type: "phishguard:dom-facts", url: PHISH, facts: formFacts },
+      1,
+    );
+    expect(fresh).toMatchObject({ level: "caution", allowlisted: true }); // pas de block
+    expect(browser.calls.some((c) => c.startsWith("update:"))).toBe(false);
+  });
+
+  it("en pause : les faits n'escaladent rien (la pause remplace la désinstallation)", async () => {
+    const { controller, browser } = controllerWith(
+      [makeEngine("e", { signals: [cautionSignal] })],
+      makeBrowser(),
+      makeAllowlist(),
+      makePause(),
+    );
+    await controller.onNavigation(1, PHISH); // verdict caution mis en cache AVANT la pause
+    await controller.onMessage({ type: "phishguard:pause" });
+    const fresh = await controller.onMessage(
+      { type: "phishguard:dom-facts", url: PHISH, facts: formFacts },
+      1,
+    );
+    expect(fresh).toMatchObject({ level: "caution" }); // état rendu, rien d'escaladé
+    expect(browser.calls.some((c) => c.startsWith(`update:1:${EXT}ui/warning.html`))).toBe(false);
   });
 });
 
@@ -274,5 +647,15 @@ describe("get-state / lifecycle / robustness", () => {
     expect(await controller.onMessage("junk", 1)).toBeUndefined();
     expect(await controller.onMessage(null, 1)).toBeUndefined();
     expect(await controller.onMessage({ type: "phishguard:proceed" }, 1)).toBeUndefined();
+  });
+
+  it("setSeverity forwards to the engines that opt in, skips the others", async () => {
+    const seen: string[] = [];
+    const optIn = makeEngine("ml");
+    optIn.setSeverity = (s) => void seen.push(s);
+    const { controller } = controllerWith([optIn, makeEngine("blocklist", { bypassable: false })]);
+    controller.setSeverity("high");
+    controller.setSeverity("low");
+    expect(seen).toEqual(["high", "low"]); // and the engine without the hook did not throw
   });
 });

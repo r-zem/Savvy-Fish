@@ -11,7 +11,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join, isAbsolute } from "node:path";
 import { BloomFilter } from "../core/bloom.js";
-import { insertKeys } from "../core/canonicalize.js";
+import { collectFeedKeys, type RejectedEntry } from "./feed-vetting.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
@@ -52,9 +52,12 @@ function parseFeed(text: string): string[] {
 async function main() {
   const remote = process.argv.includes("--remote");
 
-  // Collect distinct keys first so we can size the filter correctly.
+  // Collect distinct keys first so we can size the filter correctly. Known-legit
+  // brand domains are vetted out at the source (isKnownLegitDomain > blocklist,
+  // NON NÉGOCIABLE — cf. feed-vetting.ts).
   const keys = new Set<string>();
   const perSource: Record<string, number> = {};
+  const rejected: RejectedEntry[] = [];
   for (const src of SOURCES) {
     let entries: string[] = [];
     try {
@@ -62,15 +65,17 @@ async function main() {
     } catch (err) {
       console.warn(`  ! ${src.name} failed (${(err as Error).message}); skipping`);
     }
-    let added = 0;
-    for (const entry of entries) {
-      for (const key of insertKeys(entry)) {
-        if (!keys.has(key)) added++;
-        keys.add(key);
-      }
-    }
+    const before = keys.size;
+    const res = collectFeedKeys(entries);
+    for (const key of res.keys) keys.add(key);
+    rejected.push(...res.rejected);
     perSource[src.name] = entries.length;
-    console.log(`  ${src.name}: ${entries.length} entries -> ${added} new keys`);
+    const note = res.rejected.length ? ` (${res.rejected.length} rejetée(s) : known-legit)` : "";
+    console.log(`  ${src.name}: ${entries.length} entries -> ${keys.size - before} new keys${note}`);
+  }
+  if (rejected.length > 0) {
+    console.warn(`  ! ${rejected.length} entrée(s) rejetée(s) (registrable ∈ brands.legit) :`);
+    for (const r of rejected) console.warn(`      ${r.entry}  (${r.registrable})`);
   }
 
   const filter = BloomFilter.optimal(keys.size, FP_RATE);

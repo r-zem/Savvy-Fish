@@ -86,7 +86,7 @@ export const AFFIX_TOKENS = new Set([
   "login", "signin", "secure", "security", "verify", "verification",
   "account", "accounts", "update", "billing", "support", "confirm", "alert",
   "service", "services", "pay", "payment", "online", "web", "mail", "help",
-  "recovery", "unlock", "id", "auth", "portal", "access", "wallet", "signin", "signup"
+  "recovery", "unlock", "id", "auth", "portal", "access", "wallet", "signup"
 ]);
 
 // Greed/lure words used in prize and giveaway scams.

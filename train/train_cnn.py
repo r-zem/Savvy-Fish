@@ -28,6 +28,13 @@ Usage (env):
   TRAIN_URLS=train/data/dataset.train.jsonl  TRAIN_CSV=train/data/features.train.csv \
   EPOCHS=6 BATCH=512 PRECISION_TARGET=0.99  python3 train/train_cnn.py
   SAMPLE=80000  python3 train/train_cnn.py    # quick smoke run on a subsample
+
+Artifact families (URL-level CNN vs the default hostname CNN):
+  ART_PREFIX=cnn      -> model_cnn.onnx, cnn_model.json, cnn_meta.json, ... (default)
+  ART_PREFIX=cnn_url  -> model_cnn_url.onnx, cnn_url_model.json, ...
+  URL_LEN=256         -> encoding length for this family (default MAX_URL_LEN=128);
+                         written into the meta (max_url_len) — consumers read it
+                         from there, never hardcode it.
 """
 import json
 import os
@@ -54,6 +61,9 @@ VAL_FRAC = float(os.environ.get("VAL_FRAC", "0.05"))
 PRECISION_TARGET = float(os.environ.get("PRECISION_TARGET", "0.99"))
 SAMPLE = int(os.environ["SAMPLE"]) if os.environ.get("SAMPLE") else None
 SEED = int(os.environ.get("SEED", "42"))
+ART_PREFIX = os.environ.get("ART_PREFIX", "cnn")
+URL_LEN = int(os.environ.get("URL_LEN", str(MAX_URL_LEN)))
+INFER_BATCH = int(os.environ.get("INFER_BATCH", "8192"))
 
 # Architecture (kept small + simple so the pure-TS evaluator can mirror it).
 EMBED_DIM = 24
@@ -70,6 +80,31 @@ torch.set_num_threads(os.cpu_count() or 4)
 # --------------------------------------------------------------------------- #
 # Data
 # --------------------------------------------------------------------------- #
+def load_csv_f32(path):
+    """Feature CSV -> (header, X float32, y int64). Two-pass manual parser:
+    np.loadtxt goes through float64 with a large transient overhead — on the
+    multi-million-row URL corpus that alone breaks a 16 GB machine."""
+    with open(path) as f:
+        header = f.readline().strip().split(",")
+        n = sum(1 for line in f if line.strip())
+    ncol = len(header)
+    X = np.empty((n, ncol - 1), dtype=np.float32)
+    y = np.empty(n, dtype=np.int64)
+    with open(path) as f:
+        f.readline()
+        i = 0
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            parts = line.split(",")
+            for j in range(ncol - 1):
+                X[i, j] = float(parts[j])
+            y[i] = int(float(parts[-1]))
+            i += 1
+    return header, X, y
+
+
 def load_aligned(urls_path, csv_path):
     """Read URLs (JSONL) + 19 features (CSV), aligned line-by-line; assert labels match."""
     urls, ulabels = [], []
@@ -81,12 +116,8 @@ def load_aligned(urls_path, csv_path):
             row = json.loads(line)
             urls.append(row["url"])
             ulabels.append(int(row["label"]))
-    with open(csv_path) as f:
-        header = f.readline().strip().split(",")
-    arr = np.loadtxt(csv_path, delimiter=",", skiprows=1)
+    header, X, y = load_csv_f32(csv_path)
     feature_names = header[:-1]
-    X = arr[:, :-1].astype(np.float32)
-    y = arr[:, -1].astype(np.int64)
 
     if len(urls) != len(y):
         raise SystemExit(f"  ! misaligned: {len(urls)} urls vs {len(y)} csv rows")
@@ -99,10 +130,22 @@ def load_aligned(urls_path, csv_path):
 
 def encode_all(urls):
     """All URLs -> uint8 array [N, L] (vocab < 256, so uint8 is exact and compact)."""
-    C = np.empty((len(urls), MAX_URL_LEN), dtype=np.uint8)
+    C = np.empty((len(urls), URL_LEN), dtype=np.uint8)
     for i, u in enumerate(urls):
-        C[i] = encode_url(u)
+        C[i] = encode_url(u, URL_LEN)
     return C
+
+
+def predict_proba(model, Cx, Xx, batch=None):
+    """Batched sigmoid(model(...)) -> np.float64 [N]. One-shot inference on the
+    full val split would materialize an [N, L, E] embedding tensor (gigabytes on
+    the URL corpus)."""
+    batch = batch or INFER_BATCH
+    outs = []
+    with torch.no_grad():
+        for s in range(0, len(Cx), batch):
+            outs.append(torch.sigmoid(model(Cx[s:s + batch], Xx[s:s + batch])))
+    return torch.cat(outs).numpy().astype(np.float64)
 
 
 class CharFeatCNN(nn.Module):
@@ -155,6 +198,7 @@ def main():
         n = SAMPLE
     n_features = X.shape[1]
     print(f"  loaded n={n}  positives={int(y.sum())}  negatives={int((y == 0).sum())}  features={n_features}")
+    print(f"  artifact family: {ART_PREFIX}  url_len={URL_LEN}")
 
     C = encode_all(urls)
 
@@ -172,12 +216,15 @@ def main():
     Xs = (X - mean) / std
 
     def tensors(ix):
-        return (torch.from_numpy(C[ix].astype(np.int32)),
+        # Chars stay uint8 (the forward pass casts per batch): int32 would
+        # quadruple the resident size of the char tensor on the URL corpus.
+        return (torch.from_numpy(C[ix]),
                 torch.from_numpy(Xs[ix].astype(np.float32)),
                 torch.from_numpy(y[ix].astype(np.float32)))
 
     Ctr, Xtr, ytr = tensors(tr_idx)
     Cva, Xva, yva = tensors(val_idx)
+    del C  # tensors hold copies; free the full encoding
     train_loader = DataLoader(TensorDataset(Ctr, Xtr, ytr), batch_size=BATCH, shuffle=True)
 
     # Class weight: upweight the minority (phishing) so imbalance lowers FP
@@ -204,9 +251,7 @@ def main():
             opt.step()
             tot += loss.item() * len(yb)
         model.eval()
-        with torch.no_grad():
-            val_logits = model(Cva, Xva)
-            val_proba = torch.sigmoid(val_logits).numpy()
+        val_proba = predict_proba(model, Cva, Xva)
         auc = roc_auc_score(yva.numpy(), val_proba)
         print(f"  epoch {ep}/{EPOCHS}  loss={tot / len(tr_idx):.4f}  val_AUC={auc:.4f}")
         if auc > best_auc:
@@ -215,8 +260,7 @@ def main():
 
     model.load_state_dict(best_state)
     model.eval()
-    with torch.no_grad():
-        val_proba = torch.sigmoid(model(Cva, Xva)).numpy()
+    val_proba = predict_proba(model, Cva, Xva)
     yv = yva.numpy().astype(int)
 
     # Threshold for PRECISION_TARGET with max recall (evaluate.py is the final
@@ -238,9 +282,9 @@ def main():
 
     # --- ONNX export (probability output) ---
     exporter = CNNProb(model).eval()
-    char_ex = Ctr[:2]
+    char_ex = Ctr[:2].to(torch.int32)  # deployment graph input stays int32
     feat_ex = Xtr[:2]
-    onnx_path = os.path.join(ART, "model_cnn.onnx")
+    onnx_path = os.path.join(ART, f"model_{ART_PREFIX}.onnx")
     torch.onnx.export(
         exporter, (char_ex, feat_ex), onnx_path,
         input_names=["char_input", "feat_input"], output_names=["prob"],
@@ -253,10 +297,13 @@ def main():
     # --- fidelity assert: PyTorch vs onnxruntime on the holdout (< 1e-4) ---
     import onnxruntime as ort
     sess = ort.InferenceSession(onnx_path)
-    onnx_proba = sess.run(None, {
-        "char_input": Cva.numpy().astype(np.int32),
-        "feat_input": Xva.numpy().astype(np.float32),
-    })[0].reshape(-1)
+    onnx_proba = np.empty(len(val_idx), dtype=np.float64)
+    for s in range(0, len(val_idx), INFER_BATCH):
+        e = min(len(val_idx), s + INFER_BATCH)
+        onnx_proba[s:e] = sess.run(None, {
+            "char_input": Cva[s:e].numpy().astype(np.int32),
+            "feat_input": Xva[s:e].numpy().astype(np.float32),
+        })[0].reshape(-1)
     max_diff = float(np.max(np.abs(onnx_proba - val_proba)))
     print(f"  PyTorch vs onnxruntime: max prob diff = {max_diff:.2e}")
     assert max_diff < 1e-4, "ONNX export diverges from PyTorch"
@@ -272,7 +319,7 @@ def main():
         "fc1": {"weight": sd["fc1.weight"].tolist(), "bias": sd["fc1.bias"].tolist()},
         "fc2": {"weight": sd["fc2.weight"].tolist(), "bias": sd["fc2.bias"].tolist()},
     }
-    with open(os.path.join(ART, "cnn_model.json"), "w") as f:
+    with open(os.path.join(ART, f"{ART_PREFIX}_model.json"), "w") as f:
         json.dump(cnn_model, f)
 
     meta = {
@@ -282,21 +329,21 @@ def main():
         "feat_std": std.tolist(),
         "vocab": CHAR_VOCAB,
         "vocab_size": VOCAB_SIZE,
-        "max_url_len": MAX_URL_LEN,
+        "max_url_len": URL_LEN,
         "embed_dim": EMBED_DIM,
         "conv_spec": [{"out": o, "k": k, "pad": p, "pool": pl} for (o, k, p, pl) in CONV_SPEC],
         "fc_hidden": FC_HIDDEN,
         "threshold": threshold,
         "val_auc": best_auc,
     }
-    with open(os.path.join(ART, "cnn_meta.json"), "w") as f:
+    with open(os.path.join(ART, f"{ART_PREFIX}_meta.json"), "w") as f:
         json.dump(meta, f)
 
     # --- check vectors for the TS parity test: RAW features + url -> prob ---
     k = min(20, len(val_idx))
     checks = [{"url": urls[val_idx[i]], "x": X[val_idx[i]].tolist(), "p": float(val_proba[i])}
               for i in range(k)]
-    with open(os.path.join(ART, "cnn_check_vectors.json"), "w") as f:
+    with open(os.path.join(ART, f"{ART_PREFIX}_check_vectors.json"), "w") as f:
         json.dump(checks, f)
 
     print(f"  wrote artifacts to {ART}")

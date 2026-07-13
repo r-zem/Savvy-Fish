@@ -101,4 +101,14 @@ describe("buildEngines — k-anonymity blocklist is the production default", () 
     expect(verdict.signals.some((s) => s.kind === "blocklist.feed_match")).toBe(true);
     expect(verdict.leaked).toBe(false); // local confirmation leaks nothing
   });
+
+  // isKnownLegitDomain > blocklist, NON NÉGOCIABLE (décision utilisateur
+  // 2026-07-05): the runtime guard neutralises a poisoned artifact even when the
+  // feed literally contains a curated brand domain (www.google.com host-nu key).
+  it("never blocks a known-legit brand domain, even if the feed poisons it", async () => {
+    const engines = buildEngines("chrome", { kanon: await kanonOf(["www.google.com"]) });
+    const verdict = await evaluateUrl("https://www.google.com/intl/en/chrome/", engines);
+    expect(verdict.level).toBe("ok");
+    expect(verdict.signals.some((s) => s.kind === "blocklist.feed_match")).toBe(false);
+  });
 });

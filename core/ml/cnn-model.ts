@@ -37,6 +37,22 @@ export interface CnnMetaJson {
   conv_spec: ConvSpec[];
   fc_hidden: number;
   threshold?: number;
+  /**
+   * Per-severity operating points (popup setting), written by train/evaluate.py
+   * alongside `threshold` (same lifecycle, recomputed at every retraining):
+   * high = Renforcée (precision ≥ 0.97); medium AND low (Réduite) = the deploy
+   * threshold above — the low mode is defined by the engine-side severity cap
+   * alone (cf. ml-lookalike.ts). A mode may be absent if its precision target
+   * was unreachable — the engine falls back to `threshold`.
+   */
+  thresholds?: { low?: number; medium?: number; high?: number };
+  /**
+   * Percentiles P1..P99 of the pre-sigmoid logit over the PHISHING test set,
+   * written by train/evaluate.py alongside the threshold (recomputed at every
+   * retraining, same lifecycle). Lets the UI say "stronger than N % of known
+   * phishing" instead of the saturated probability.
+   */
+  logit_percentiles?: number[];
 }
 
 interface ConvLayer { spec: ConvSpec; inCh: number; weight: Float32Array; bias: Float32Array }
@@ -118,7 +134,15 @@ export class CnnModel implements Classifier {
     return this.predictSync(features, url ?? "");
   }
 
+  async predictRaw(features: number[], url?: string): Promise<number> {
+    return this.logitSync(features, url ?? "");
+  }
+
   predictSync(features: number[], url: string): number {
+    return sigmoid(this.logitSync(features, url));
+  }
+
+  logitSync(features: number[], url: string): number {
     const L = this.L;
     // Ping-pong between the two scratch buffers; `cur` holds the live activation
     // laid out as [channel * length].
@@ -211,7 +235,7 @@ export class CnnModel implements Classifier {
 
     let logit = this.fc2b;
     for (let o = 0; o < fc1Hidden; o++) logit += this.fc2w[o]! * h[o]!;
-    return sigmoid(logit);
+    return logit;
   }
 }
 

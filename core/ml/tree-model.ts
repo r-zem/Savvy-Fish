@@ -13,6 +13,14 @@ export interface Classifier {
    *                 feature-only callers and implementations stay valid.
    */
   predict(features: number[], url?: string): Promise<number>;
+  /**
+   * Pre-sigmoid margin (logit). Optional: the pure-TS backends expose it so the
+   * UI can rank a hit against the bench phishing distribution (P4 — the sigmoid
+   * saturates at p≈1 past the deploy threshold, so the probability itself
+   * carries no displayable information). ONNX backends may omit it (their graph
+   * only outputs the probability); callers must degrade gracefully.
+   */
+  predictRaw?(features: number[], url?: string): Promise<number>;
 }
 
 interface TreeNode {
@@ -46,6 +54,10 @@ export class TreeModel implements Classifier {
 
   async predict(x: number[]): Promise<number> {
     return 1 / (1 + Math.exp(-this.rawMargin(x)));
+  }
+
+  async predictRaw(x: number[]): Promise<number> {
+    return this.rawMargin(x);
   }
 }
 

@@ -15,7 +15,7 @@
 //
 // Output: train/data/dataset.jsonl  ->  then run data:features and train.py.
 
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, openSync, writeSync, closeSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
@@ -63,15 +63,29 @@ function main(): void {
     nPhish = Math.min(MAX_PHISH, phishing.length);
     nLegit = Math.min(MAX_LEGIT, legit.length);
   }
-  const rows = [
-    ...take(phishing, nPhish).map((url) => ({ url, label: 1 })),
-    ...take(legit, nLegit).map((url) => ({ url, label: 0 })),
-  ];
-
-  writeFileSync(OUT_FILE, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  // Chunked writes: on multi-million-row corpora a single join() would exceed
+  // V8's max string length.
+  const fd = openSync(OUT_FILE, "w");
+  let buf: string[] = [];
+  let total = 0;
+  const flush = () => {
+    if (buf.length) writeSync(fd, buf.join("\n") + "\n");
+    buf = [];
+  };
+  const emit = (urls: string[], label: 0 | 1) => {
+    for (const url of urls) {
+      buf.push(JSON.stringify({ url, label }));
+      total++;
+      if (buf.length >= 100_000) flush();
+    }
+  };
+  emit(take(phishing, nPhish), 1);
+  emit(take(legit, nLegit), 0);
+  flush();
+  closeSync(fd);
   const mode = BALANCE ? `balanced to ${nPhish}/class` : `imbalanced ${nPhish} phish / ${nLegit} legit`;
   console.log(`  phishing=${phishing.length} legit=${legit.length} -> ${mode}`);
-  console.log(`  wrote ${rows.length} rows to ${OUT_FILE}`);
+  console.log(`  wrote ${total} rows to ${OUT_FILE}`);
 }
 
 main();

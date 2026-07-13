@@ -39,4 +39,18 @@ describe("CnnModel vs PyTorch parity", () => {
     expect(p).toBeGreaterThanOrEqual(0);
     expect(p).toBeLessThanOrEqual(1);
   });
+
+  // predictRaw is the same forward pass minus the final sigmoid (P4: the UI
+  // ranks the logit against bench percentiles instead of showing saturated p).
+  it.runIf(ready)("predictRaw is the pre-sigmoid logit of predict", async () => {
+    const model = JSON.parse(readFileSync(modelPath, "utf8"));
+    const meta = JSON.parse(readFileSync(metaPath, "utf8")) as CnnMetaJson;
+    const checks: { url: string; x: number[] }[] = JSON.parse(readFileSync(checkPath, "utf8"));
+    const cnn = CnnModel.fromArtifacts(model, meta);
+    for (const { url, x } of checks) {
+      const logit = await cnn.predictRaw(x, url);
+      const p = await cnn.predict(x, url);
+      expect(Math.abs(1 / (1 + Math.exp(-logit)) - p)).toBeLessThan(1e-12);
+    }
+  });
 });

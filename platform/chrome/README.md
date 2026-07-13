@@ -20,9 +20,12 @@ that first.** This file only covers what is Chrome-specific.
   gated behind suspicion.
 - **ML**: pure-TS `CnnModel` over the packaged artifacts (`../README.md`,
   "Packaged data").
-- **Blocklist**: k-anonymity with **local** exact confirmation (`localKanonDeps`
-  over the packaged `data/kanon/*.json`) — the production default. Rationale: a
-  blocklist hit is unsilenceable by design (the user allowlist never exempts the
-  blocklist), so its FP rate must be 0; the Bloom's ~0.2 % FP would be permanent
-  bans. The Bloom artifact stays bench/dev only. Feed freshness via static
-  hosting + a compact binary format is a Phase 6 task.
+- **Blocklist**: k-anonymity with **local** exact confirmation (`binaryKanonDeps`
+  over the packaged `data/kanon/kanon.bin` — sorted 8-byte truncated hashes,
+  searched in place) — the production default. Rationale: a blocklist hit is
+  deliberately hard to silence (the ordinary allowlist never exempts it; only
+  the reinforced override does — trust hierarchy in `core/kanon/README.md`),
+  so its FP rate must be ~0; the Bloom's ~0.2 % FP would be recurring
+  user-facing friction. The Bloom artifact stays bench/dev only. Feed freshness
+  via static hosting is the remaining Phase 6 task (the compact binary format
+  is done).

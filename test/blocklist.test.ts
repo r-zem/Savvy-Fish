@@ -38,6 +38,13 @@ describe("BlocklistEngine", () => {
     expect(await run(e, "https://github.com/")).toHaveLength(0);
   });
 
+  // isKnownLegitDomain > blocklist (décision utilisateur 2026-07-05): a curated
+  // brand domain is never blocked, even if a poisoned feed inserted its key.
+  it("never blocks a known-legit brand domain (runtime guard)", async () => {
+    const e = new BlocklistEngine(buildFilter(["www.google.com"]));
+    expect(await run(e, "https://www.google.com/anything")).toHaveLength(0);
+  });
+
   it("never leaks data", () => {
     expect(new BlocklistEngine(buildFilter([])).mayLeakData).toBe(false);
   });

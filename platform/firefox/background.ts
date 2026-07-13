@@ -1,8 +1,10 @@
 import { buildEngines } from "../../core/engines/index.js";
 import { BackgroundController } from "../shared/background.js";
 import { loadEngineDeps } from "../shared/load-deps.js";
+import { PauseState } from "../shared/pause.js";
+import { initSeverity } from "../shared/severity.js";
 import { UserAllowlist } from "../shared/user-allowlist.js";
-import { adapterFor, packagedFetchJson, wireCommonListeners, type WebExtApi } from "../shared/webext.js";
+import { adapterFor, packagedFetchBytes, packagedFetchJson, wireCommonListeners, type WebExtApi } from "../shared/webext.js";
 import { LocalCertSource, type SecurityInfo } from "./local-cert-source.js";
 
 // Firefox event-page ENTRY — bundled by tools/build-ext.ts into
@@ -27,17 +29,23 @@ const certCache = new Map<string, SecurityInfo>();
 const CERT_CACHE_MAX = 1000;
 
 const ready: Promise<BackgroundController> = (async () => {
-  const [allowlist, deps] = await Promise.all([
+  const [allowlist, pause, deps] = await Promise.all([
     UserAllowlist.load(),
-    loadEngineDeps(packagedFetchJson(browserApi)),
+    PauseState.load(),
+    loadEngineDeps(packagedFetchJson(browserApi), packagedFetchBytes(browserApi)),
   ]);
   deps.certSource = new LocalCertSource(certCache);
-  return new BackgroundController({
+  const controller = new BackgroundController({
     engines: buildEngines("firefox", deps),
     allowlist,
+    pause,
     adapter: adapterFor(browserApi),
     popularDomains: deps.popularDomains,
   });
+  // Severity setting (popup): applied before the controller is ready, then
+  // re-applied on every storage change.
+  await initSeverity((s) => controller.setSeverity(s));
+  return controller;
 })();
 
 wireCommonListeners(browserApi, ready);

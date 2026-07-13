@@ -12,7 +12,7 @@
 //
 //   npx tsx tools/extract-features.ts
 
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, existsSync, openSync, writeSync, closeSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { normalize } from "../core/normalize.js";
@@ -30,11 +30,12 @@ const ASSETS_IN = process.env.ASSETS_IN; // if set, load instead of build
 
 interface Row { url: string; label: 0 | 1; }
 
-function readDataset(): Row[] {
+// Lines kept as strings, parsed one row at a time per pass: on multi-million-row
+// corpora, materializing every Row object at once is what blows the heap.
+function readDatasetLines(): string[] {
   return readFileSync(DATASET_FILE, "utf8")
     .split(/\r?\n/)
-    .filter((l) => l.trim())
-    .map((l) => JSON.parse(l) as Row);
+    .filter((l) => l.trim());
 }
 
 function labelOf(url: string): string {
@@ -42,10 +43,11 @@ function labelOf(url: string): string {
 }
 
 /** Build a char-bigram model from the LEGIT labels only. */
-function buildAssets(rows: Row[]): FeatureAssets {
+function buildAssets(datasetLines: string[]): FeatureAssets {
   const bigrams: Record<string, number> = {};
   let total = 0;
-  for (const row of rows) {
+  for (const line of datasetLines) {
+    const row = JSON.parse(line) as Row;
     if (row.label !== 0) continue;
     const label = labelOf(row.url);
     for (let i = 0; i < label.length - 1; i++) {
@@ -58,31 +60,40 @@ function buildAssets(rows: Row[]): FeatureAssets {
 }
 
 function main(): void {
-  const rows = readDataset();
+  const datasetLines = readDatasetLines();
 
   let assets: FeatureAssets;
   if (ASSETS_IN) {
     assets = JSON.parse(readFileSync(ASSETS_IN, "utf8")) as FeatureAssets;
     console.log(`  reusing assets from ${ASSETS_IN}`);
   } else {
-    assets = buildAssets(rows);
+    assets = buildAssets(datasetLines);
     if (!existsSync(ARTIFACTS)) mkdirSync(ARTIFACTS, { recursive: true });
     writeFileSync(ASSETS_OUT, JSON.stringify(assets));
     console.log(`  built assets (${assets.vocabSize} bigrams) -> ${ASSETS_OUT}`);
   }
 
-  const extractor = new FeatureExtractor(assets);
-  const lines = [[...FEATURE_NAMES, "label"].join(",")];
-  for (const row of rows) {
-    const feats = extractor.extract(normalize(row.url)).map((n) => Math.round(n * 1e6) / 1e6);
-    lines.push([...feats, row.label].join(","));
-  }
-
+  // Chunked writes: a single join() over millions of CSV rows would exceed
+  // V8's max string length.
   if (!existsSync(dirname(FEATURES_OUT))) mkdirSync(dirname(FEATURES_OUT), { recursive: true });
-  writeFileSync(FEATURES_OUT, lines.join("\n") + "\n");
+  const extractor = new FeatureExtractor(assets);
+  const fd = openSync(FEATURES_OUT, "w");
+  let buf: string[] = [[...FEATURE_NAMES, "label"].join(",")];
+  let pos = 0;
+  for (const line of datasetLines) {
+    const row = JSON.parse(line) as Row;
+    if (row.label === 1) pos++;
+    const feats = extractor.extract(normalize(row.url)).map((n) => Math.round(n * 1e6) / 1e6);
+    buf.push([...feats, row.label].join(","));
+    if (buf.length >= 100_000) {
+      writeSync(fd, buf.join("\n") + "\n");
+      buf = [];
+    }
+  }
+  if (buf.length) writeSync(fd, buf.join("\n") + "\n");
+  closeSync(fd);
 
-  const pos = rows.filter((r) => r.label === 1).length;
-  console.log(`  ${rows.length} rows (${pos} pos / ${rows.length - pos} neg) -> ${FEATURES_OUT}`);
+  console.log(`  ${datasetLines.length} rows (${pos} pos / ${datasetLines.length - pos} neg) -> ${FEATURES_OUT}`);
 }
 
 main();

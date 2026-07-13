@@ -2,20 +2,45 @@
 <!-- Standalone host page to eyeball the caution banner (ui/banner.js) without a
      full extension. Open with query params, e.g.:
        banner-demo.html?level=caution&reason=...&domain=example.com
-     `npm run ui:warning-preview -- "<caution-url>"` prints a ready URL. -->
+     `npm run ui:warning-preview -- "<caution-url>"` prints a ready URL.
+     Language: add &lang=en (or set the popup's Langue switch — the stored
+     phishguard.lang is honoured too); default is French. -->
 <html lang="fr">
 <head>
   <meta charset="utf-8" />
-  <title>PhishGuard — démo bannière</title>
+  <title>Savvy Fish — démo bannière</title>
 </head>
 <body style="margin:0;font-family:system-ui,sans-serif;padding:90px 24px;line-height:1.5">
-  <h1>Page de démonstration</h1>
-  <p>
-    Cette page simule un site web pour prévisualiser la <strong>bannière « caution »</strong>.
-    La bannière n'apparaît que si l'URL contient <code>?level=caution</code>.
-    La croix ✕ ne masque que l'affichage courant : rechargez, elle doit réapparaître
-    (le silence durable passe par « Approuver ce site », jamais par la croix).
-  </p>
+  <div id="demo-fr">
+    <h1>Page de démonstration</h1>
+    <p>
+      Cette page simule un site web pour prévisualiser la <strong>bannière « caution »</strong>.
+      La bannière n'apparaît que si l'URL contient <code>?level=caution</code>.
+      La croix ✕ ne masque que l'affichage courant : rechargez, elle doit réapparaître
+      (le silence durable passe par « Approuver ce site », jamais par la croix).
+    </p>
+  </div>
+  <div id="demo-en" hidden>
+    <h1>Demo page</h1>
+    <p>
+      This page simulates a website to preview the <strong>“caution” banner</strong>.
+      The banner only appears when the URL contains <code>?level=caution</code>.
+      The ✕ only hides the current view: reload and it must come back
+      (durable silence goes through “Trust this site”, never the ✕).
+    </p>
+  </div>
+  <script src="i18n.js"></script>
+  <script>
+    // The demo page's own copy is duplicated fr/en above (it has markup); the
+    // banner itself is localized by ui/i18n.js inside banner.js.
+    PGI18N.load().then(function (lang) {
+      if (lang !== "en") return;
+      document.documentElement.lang = "en";
+      document.title = "Savvy Fish — banner demo";
+      document.getElementById("demo-fr").hidden = true;
+      document.getElementById("demo-en").hidden = false;
+    });
+  </script>
   <script src="banner.js"></script>
 </body>
 </html>

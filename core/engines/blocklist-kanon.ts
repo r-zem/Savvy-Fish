@@ -1,5 +1,6 @@
 import type { Engine, NormalizedTarget, Signal } from "../types.js";
 import { KAnonymityBlocklist } from "../kanon/blocklist-kanon.js";
+import { isKnownLegitDomain } from "../brands.js";
 
 /**
  * Drop-in replacement for the Bloom BlocklistEngine, using k-anonymity:
@@ -18,6 +19,13 @@ export class KAnonBlocklistEngine implements Engine {
   }
 
   async analyze(target: NormalizedTarget): Promise<Signal[]> {
+    // `isKnownLegitDomain` > blocklist, NON NÉGOCIABLE (décision utilisateur
+    // 2026-07-05) : notre liste curatée `brands.legit` prime sur TOUTE entrée de
+    // feed. Ceinture-bretelles au runtime — protège aussi les artefacts déjà
+    // construits (feed empoisonné : www.google.com host-nu banni). Le build
+    // rejette déjà ces entrées (build-kanon/build-blocklist) ; ceci couvre l'existant.
+    if (isKnownLegitDomain(target.registrableDomain)) return [];
+
     const r = await this.kanon.test(target.rawUrl);
     const signals: Signal[] = [];
     if (r.bad) {

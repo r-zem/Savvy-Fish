@@ -23,10 +23,17 @@ function makeEngine(
   };
 }
 
-/** Allowlist stub: the given registrable domains are vouched for. */
+/** Allowlist stub: the given registrable domains are vouched for (ordinary tier). */
 function allowing(...domains: string[]): Allowlist {
   const set = new Set(domains);
   return { has: (d) => set.has(d) };
+}
+
+/** Allowlist stub: the given domains are force-trusted (reinforced override —
+ *  silences the blocklist too; override implies ordinary trust). */
+function overriding(...domains: string[]): Allowlist {
+  const set = new Set(domains);
+  return { has: (d) => set.has(d), hasBlocklistOverride: (d) => set.has(d) };
 }
 
 const strong: Signal = { engine: "x", kind: "x", severity: 0.9, weight: 0.9, detail: "" };
@@ -160,5 +167,34 @@ describe("familiar-domain fast path (P3)", () => {
     ];
     await evaluateUrl("https://example.com/", engines, undefined, undefined, popular);
     expect(certRan).toBe(false);
+  });
+});
+
+describe("reinforced blocklist override (fin de l'in-silençable)", () => {
+  const suspicion = (spy?: () => void) =>
+    makeEngine("lookalike", { bypassable: true, signals: [strong], spy });
+  const blocklist = (signals: Signal[], spy?: () => void) =>
+    makeEngine("blocklist", { bypassable: false, signals, spy });
+
+  it("overridden domain: even the blocklist (certainty) engine is skipped -> ok", async () => {
+    let blocklistRan = false;
+    const engines = [suspicion(), blocklist([strong], () => (blocklistRan = true))];
+    const v = await evaluateUrl("https://example.com/", engines, undefined, overriding("example.com"));
+    expect(v.level).toBe("ok");
+    expect(blocklistRan).toBe(false); // the certainty engine never ran
+  });
+
+  it("ordinary trust (no override) still lets the blocklist fire -> block", async () => {
+    // Same domain, plain allowlist: asymmetry preserved, the match stays visible.
+    const engines = [suspicion(), blocklist([strong])];
+    const v = await evaluateUrl("https://example.com/", engines, undefined, allowing("example.com"));
+    expect(v.level).toBe("block");
+    expect(v.userAllowlisted).toBe(true);
+  });
+
+  it("override with no allowlist method at all is a no-op (eval/tests path)", async () => {
+    const engines = [blocklist([strong])];
+    const v = await evaluateUrl("https://example.com/", engines, undefined, allowing());
+    expect(v.level).toBe("block"); // allowing() has no hasBlocklistOverride -> undefined
   });
 });

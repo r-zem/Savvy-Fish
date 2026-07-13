@@ -106,6 +106,15 @@ export function packagedFetchJson(api: WebExtApi): (path: string) => Promise<unk
   };
 }
 
+/** `fetchBytes` for load-deps over the packaged binary artifacts (kanon.bin). */
+export function packagedFetchBytes(api: WebExtApi): (path: string) => Promise<Uint8Array> {
+  return async (path) => {
+    const res = await fetch(api.runtime.getURL(path));
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return new Uint8Array(await res.arrayBuffer());
+  };
+}
+
 /**
  * Wires the platform-independent listeners. MV3 rule: listeners MUST be
  * registered synchronously at top level, so they receive a PROMISE of the

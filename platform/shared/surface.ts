@@ -18,9 +18,9 @@ export interface BadgeSpec {
 
 // Toolbar pill per verdict: green ok / orange caution / red block.
 const BADGES: Record<VerdictLevel, BadgeSpec> = {
-  ok: { text: "✓", color: "#16a34a", title: "PhishGuard : aucun signe suspect" },
-  caution: { text: "!", color: "#f59e0b", title: "PhishGuard : signes suspects, prudence" },
-  block: { text: "✕", color: "#dc2626", title: "PhishGuard : site dangereux" },
+  ok: { text: "✓", color: "#16a34a", title: "Savvy Fish : aucun signe suspect" },
+  caution: { text: "!", color: "#f59e0b", title: "Savvy Fish : signes suspects, prudence" },
+  block: { text: "✕", color: "#dc2626", title: "Savvy Fish : site dangereux" },
 };
 
 export function badgeForVerdict(level: VerdictLevel): BadgeSpec {

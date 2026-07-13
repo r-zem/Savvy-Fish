@@ -1,28 +1,28 @@
 {
   "manifest_version": 3,
-  "name": "PhishGuard",
-  "version": "0.0.0",
-  "description": "Protection anti-phishing privacy-first : la navigation normale ne quitte jamais l'appareil.",
+  "name": "Savvy Fish",
+  "version": "1.0.0",
+  "description": "Protection anti-phishing privacy-first : Votre navigation reste exclusivement dans votre appareil.",
   "browser_specific_settings": {
     "gecko": {
-      "id": "phishguard@phishguard.local",
+      "id": "savvyfish@savvyfish.local",
       "strict_min_version": "128.0"
     }
   },
   "icons": {
-    "16": "ui/assets/png/savvy-fish-icon-16.png",
-    "32": "ui/assets/png/savvy-fish-icon-32.png",
-    "48": "ui/assets/png/savvy-fish-icon-48.png",
-    "128": "ui/assets/png/savvy-fish-icon-128.png"
+    "16": "ui/assets/png/icon-16.png",
+    "32": "ui/assets/png/icon-32.png",
+    "48": "ui/assets/png/icon-48.png",
+    "128": "ui/assets/png/icon-128.png"
   },
   "action": {
-    "default_title": "PhishGuard",
+    "default_title": "Savvy Fish",
     "default_popup": "ui/popup.html",
     "default_icon": {
-      "16": "ui/assets/png/savvy-fish-icon-16.png",
-      "32": "ui/assets/png/savvy-fish-icon-32.png",
-      "48": "ui/assets/png/savvy-fish-icon-48.png",
-      "128": "ui/assets/png/savvy-fish-icon-128.png"
+      "16": "ui/assets/png/icon-16.png",
+      "32": "ui/assets/png/icon-32.png",
+      "48": "ui/assets/png/icon-48.png",
+      "128": "ui/assets/png/icon-128.png"
     }
   },
   "background": {
@@ -33,13 +33,13 @@
   "content_scripts": [
     {
       "matches": ["http://*/*", "https://*/*"],
-      "js": ["ui/banner.js"],
+      "js": ["ui/i18n.js", "ui/banner.js"],
       "run_at": "document_idle"
     }
   ],
   "web_accessible_resources": [
     {
-      "resources": ["ui/warning.html", "ui/warning.js", "ui/assets/png/*", "ui/assets/svg/*"],
+      "resources": ["ui/warning.html", "ui/warning.js", "ui/i18n.js", "ui/assets/png/*", "ui/assets/svg/*"],
       "matches": ["<all_urls>"]
     }
   ]

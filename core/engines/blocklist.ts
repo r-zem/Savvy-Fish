@@ -1,6 +1,7 @@
 import type { Engine, NormalizedTarget, Signal } from "../types.js";
 import { BloomFilter } from "../bloom.js";
 import { lookupKeys } from "../canonicalize.js";
+import { isKnownLegitDomain } from "../brands.js";
 
 /**
  * PHASE 2. Tests the visited URL against a Bloom filter built from
@@ -19,6 +20,11 @@ export class BlocklistEngine implements Engine {
   constructor(private readonly filter: BloomFilter) {}
 
   async analyze(target: NormalizedTarget): Promise<Signal[]> {
+    // `isKnownLegitDomain` > blocklist (décision utilisateur 2026-07-05) : notre
+    // liste curatée prime sur le feed, même en mode Bloom bench/dev. Cf. le
+    // moteur k-anonymity pour le rationnel complet.
+    if (isKnownLegitDomain(target.registrableDomain)) return [];
+
     const hit = lookupKeys(target.rawUrl).some((k) => this.filter.test(k));
     if (!hit) return [];
     return [

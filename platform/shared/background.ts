@@ -1,8 +1,20 @@
-import type { Engine, Verdict, VerdictLevel, Allowlist } from "../../core/types.js";
+import type { Engine, Severity, Verdict, VerdictLevel, Allowlist } from "../../core/types.js";
 import { evaluateUrl } from "../../core/orchestrate.js";
 import { normalize } from "../../core/normalize.js";
-import { buildWarningUrl } from "./warning.js";
+import { corroborate, DEFAULT_CONFIG } from "../../core/score.js";
+import {
+  DOM_SIGNALS_ENGINE,
+  sanitizeDomFacts,
+  scoreDomSignals,
+} from "../../core/engines/dom-signals.js";
+import { buildWarningUrl, pickPrimarySignal } from "./warning.js";
 import { badgeForVerdict, verdictReason, type BadgeSpec } from "./surface.js";
+import {
+  ALLOWLIST_EXPORT_FORMAT,
+  parseAllowlistExport,
+  type AllowlistExportData,
+} from "./user-allowlist.js";
+import { PAUSE_DURATION_MS } from "./pause.js";
 
 // The browser-agnostic HEART of the background: everything the service worker /
 // event page does except talking to the actual `chrome.*` / `browser.*` APIs.
@@ -37,11 +49,38 @@ export interface BrowserAdapter {
 }
 
 /** What the controller needs from the user allowlist (UserAllowlist satisfies
- *  this structurally; tests use a plain in-memory object). */
+ *  this structurally; tests use a plain in-memory object). Two trust tiers:
+ *  `add` (ordinary, suspicion bypass) and `addOverride` (reinforced, also
+ *  silences the blocklist — cf. UserAllowlist). */
 export interface AllowlistApi extends Allowlist {
+  hasBlocklistOverride(registrableDomain: string): boolean;
   list(): string[];
   add(registrableDomain: string): Promise<void>;
+  addOverride(registrableDomain: string): Promise<void>;
   remove(registrableDomain: string): Promise<void>;
+  exportData(): AllowlistExportData;
+  importData(data: AllowlistExportData): Promise<number>;
+  clear(): Promise<void>;
+}
+
+/** What the controller needs from the temporary pause (PauseState satisfies
+ *  this structurally; tests use a plain in-memory object). The deadline lives
+ *  in storage via PauseState — durable, unlike the controller's own state. */
+export interface PauseApi {
+  /** Pause deadline (ms epoch), 0 when inactive or expired. */
+  pausedUntil(): number;
+  /** Start/restart a PAUSE_DURATION_MS pause; returns the new deadline. */
+  pause(): Promise<number>;
+  /** Early resume. */
+  resume(): Promise<void>;
+}
+
+/** Response to `phishguard:pause` / `phishguard:pause-state`. `durationMs`
+ *  echoes PAUSE_DURATION_MS so the popup labels its button ("… (24 h)") from
+ *  the single constant in shared/pause.ts — never hardcoded UI-side. */
+export interface PauseInfo {
+  until: number;
+  durationMs: number;
 }
 
 /** The full UI ↔ background message contract (single source of truth — the
@@ -50,9 +89,18 @@ export type PhishguardMessage =
   | { type: "phishguard:back" }
   | { type: "phishguard:proceed"; url: string }
   | { type: "phishguard:allowlist-add"; domain: string; url?: string }
+  | { type: "phishguard:allowlist-override-add"; domain: string; url?: string }
   | { type: "phishguard:allowlist-remove"; domain: string }
   | { type: "phishguard:allowlist-list" }
-  | { type: "phishguard:get-state" };
+  | { type: "phishguard:allowlist-export" }
+  | { type: "phishguard:allowlist-import"; data: unknown }
+  | { type: "phishguard:allowlist-clear" }
+  | { type: "phishguard:get-state" }
+  | { type: "phishguard:dom-facts"; url: string; facts: unknown }
+  | { type: "phishguard:check-url"; url: string }
+  | { type: "phishguard:pause" }
+  | { type: "phishguard:pause-clear" }
+  | { type: "phishguard:pause-state" };
 
 /** Response to `phishguard:get-state` (rendered by ui/popup.js and ui/banner.js). */
 export interface TabState {
@@ -60,6 +108,42 @@ export interface TabState {
   reason: string;
   domain: string;
   allowlisted: boolean;
+  /**
+   * True when the background wants the page's DOM facts (suggestion #1): the
+   * verdict already cleared the privacy gate (score ≥ gate, not blocked, not
+   * allowlisted) and no DOM corroboration happened yet. ui/banner.js is the
+   * only consumer: it collects the two structural facts and sends
+   * `phishguard:dom-facts` back. Absent on the ordinary clean page — normal
+   * browsing is NEVER probed.
+   */
+  wantDomFacts?: boolean;
+}
+
+/** Response to `phishguard:check-url` (the popup's check-an-address bar). The
+ *  strings are French (like everything the background renders) — the popup
+ *  translates them at display time via PGI18N.reason. `detail`/`engine` let the
+ *  popup surface the primary signal's specifics (e.g. the ML percentile). */
+export type UrlCheckResult =
+  | { level: "invalid" }
+  | { level: VerdictLevel; domain: string; reason: string; detail: string; engine: string };
+
+/**
+ * Turn the popup's free-text input into an evaluable http(s) URL, or null.
+ * Schemeless input gets https:// prepended ("paypal.com" is the natural way to
+ * type it); any explicit non-web scheme is rejected, as is anything the URL
+ * parser refuses or a hostname without a dot (nothing to evaluate there).
+ */
+function checkCandidateUrl(raw: string): string | null {
+  const input = raw.trim();
+  if (!input) return null;
+  const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(input) ? input : `https://${input}`;
+  if (!/^https?:\/\//i.test(withScheme)) return null;
+  try {
+    const url = new URL(withScheme);
+    return url.hostname.includes(".") ? url.href : null;
+  } catch {
+    return null;
+  }
 }
 
 export interface ControllerDeps {
@@ -69,6 +153,9 @@ export interface ControllerDeps {
   /** Familiar-domain fast path (P3): popular registrables skip the suspicion
    *  engines in evaluateUrl. Same set the lookalike engine gets (EngineDeps). */
   popularDomains?: Set<string>;
+  /** Temporary pause (popup button, shared/pause.ts). Absent (eval, most
+   *  tests): never paused, and the pause messages answer undefined. */
+  pause?: PauseApi;
 }
 
 export class BackgroundController {
@@ -76,6 +163,7 @@ export class BackgroundController {
   private readonly allowlist: AllowlistApi;
   private readonly adapter: BrowserAdapter;
   private readonly popularDomains?: Set<string>;
+  private readonly pause?: PauseApi;
 
   /** Last verdict per tab — feeds the badge, the popup and the banner. */
   private readonly verdicts = new Map<number, Verdict>();
@@ -95,6 +183,7 @@ export class BackgroundController {
     this.allowlist = deps.allowlist;
     this.adapter = deps.adapter;
     this.popularDomains = deps.popularDomains;
+    this.pause = deps.pause;
   }
 
   /**
@@ -124,6 +213,18 @@ export class BackgroundController {
       return null;
     }
     this.backSuppress.delete(tabId); // any other navigation voids the one-shot
+
+    // Temporary pause (popup button): the user suspended the WHOLE protection —
+    // blocklist included, unlike the ordinary allowlist: the pause replaces
+    // uninstalling, and it is time-bounded (PAUSE_DURATION_MS) with automatic
+    // resume — no timer, the deadline is simply checked here on each
+    // navigation. Badge cleared: "nothing checked" must not read as "nothing
+    // found". The popup's check-url stays live (explicit user request).
+    if (this.pause && this.pause.pausedUntil() > 0) {
+      this.verdicts.delete(tabId);
+      this.adapter.clearBadge(tabId);
+      return null;
+    }
 
     const verdict = await evaluateUrl(url, this.engines, undefined, this.allowlist, this.popularDomains);
     this.verdicts.set(tabId, verdict);
@@ -155,6 +256,40 @@ export class BackgroundController {
         return this.stateFor(tabId);
       }
 
+      case "phishguard:dom-facts": {
+        // Faits DOM relevés par ui/banner.js SUR DEMANDE (TabState.wantDomFacts
+        // — jamais sur une page ordinaire). Ils CORROBORENT le verdict du tab :
+        // le noisy-OR ne peut que monter, jamais dégrader. Si le renfort
+        // franchit le seuil block, on redirige vers l'interstitiel (même
+        // mécanique tabs.update que le chemin Chrome). Réponse = TabState
+        // frais : la bannière rend l'état FINAL, pas celui d'avant les faits.
+        if (senderTabId === undefined) return undefined;
+        const verdict = this.verdicts.get(senderTabId);
+        const paused = this.pause !== undefined && this.pause.pausedUntil() > 0;
+        if (
+          !paused &&
+          verdict &&
+          typeof msg.url === "string" &&
+          msg.url === verdict.url && // message périmé (le tab a navigué) : ignoré
+          this.wantsDomFacts(verdict)
+        ) {
+          const facts = sanitizeDomFacts(msg.facts);
+          const signals = facts ? scoreDomSignals(normalize(verdict.url), facts) : [];
+          if (signals.length > 0) {
+            const updated = corroborate(verdict, signals);
+            this.verdicts.set(senderTabId, updated);
+            this.adapter.setBadge(senderTabId, badgeForVerdict(updated.level));
+            if (updated.level === "block") {
+              await this.adapter.updateTab(
+                senderTabId,
+                buildWarningUrl(this.adapter.getURL("ui/warning.html"), updated),
+              );
+            }
+          }
+        }
+        return this.stateFor(senderTabId);
+      }
+
       case "phishguard:allowlist-list":
         return this.allowlist.list();
 
@@ -170,11 +305,49 @@ export class BackgroundController {
         return true;
       }
 
+      case "phishguard:allowlist-override-add": {
+        // Reinforced trust: force through a BLOCKLIST match (behind the extra
+        // interstitial friction) and silence it durably. Unlike allowlist-add,
+        // this exempts the certainty engines too, so re-navigation passes.
+        if (typeof msg.domain !== "string" || !msg.domain) return undefined;
+        await this.allowlist.addOverride(msg.domain);
+        if (typeof msg.url === "string" && msg.url && senderTabId !== undefined) {
+          await this.adapter.updateTab(senderTabId, msg.url);
+        }
+        return true;
+      }
+
       case "phishguard:allowlist-remove": {
         if (typeof msg.domain !== "string" || !msg.domain) return undefined;
         await this.allowlist.remove(msg.domain);
         return true;
       }
+
+      case "phishguard:allowlist-export":
+        // Popup download: snapshot of BOTH trust tiers plus a self-describing
+        // envelope. The popup writes it to disk as-is (JSON.stringify).
+        return {
+          format: ALLOWLIST_EXPORT_FORMAT,
+          version: 1,
+          exportedAt: new Date().toISOString(),
+          ...this.allowlist.exportData(),
+        };
+
+      case "phishguard:allowlist-import": {
+        // Popup restore: `data` is the parsed JSON of a user-picked file —
+        // unknown until proven an export. Malformed -> undefined (the popup
+        // says "invalid file"); valid -> MERGE (never removes) and report how
+        // many domains were new.
+        const parsed = parseAllowlistExport(msg.data);
+        if (!parsed) return undefined;
+        return { added: await this.allowlist.importData(parsed) };
+      }
+
+      case "phishguard:allowlist-clear":
+        // Empty both tiers. The confirmation lives in the popup (inline
+        // two-step — a native confirm() is unreliable in popups).
+        await this.allowlist.clear();
+        return true;
 
       case "phishguard:proceed": {
         if (typeof msg.url !== "string" || !msg.url || senderTabId === undefined) return undefined;
@@ -182,6 +355,44 @@ export class BackgroundController {
         await this.adapter.updateTab(senderTabId, msg.url);
         return true;
       }
+
+      case "phishguard:check-url": {
+        // Popup check bar: evaluate a TYPED address before the user visits it.
+        // Same pipeline as a navigation (allowlist + P3 fast path + engines) so
+        // the answer matches what browsing there would do — but NO side effects:
+        // no verdict cache, no badge, no redirect. Everything stays local.
+        if (typeof msg.url !== "string") return undefined;
+        const candidate = checkCandidateUrl(msg.url);
+        if (!candidate) return { level: "invalid" } satisfies UrlCheckResult;
+        const verdict = await evaluateUrl(candidate, this.engines, undefined, this.allowlist, this.popularDomains);
+        const primary = pickPrimarySignal(verdict.signals);
+        return {
+          level: verdict.level,
+          domain: normalize(candidate).registrableDomain,
+          reason: verdictReason(verdict),
+          detail: primary?.detail ?? "",
+          engine: primary?.engine ?? "",
+        } satisfies UrlCheckResult;
+      }
+
+      case "phishguard:pause": {
+        // Popup pause button: suspend everything for PAUSE_DURATION_MS. The
+        // deadline is persisted by PauseState (storage) — it survives the MV3
+        // worker. Takes effect on SUBSEQUENT navigations (same lossy stance as
+        // setSeverity: already-cached verdicts/badges keep their level).
+        if (!this.pause) return undefined;
+        return { until: await this.pause.pause(), durationMs: PAUSE_DURATION_MS } satisfies PauseInfo;
+      }
+
+      case "phishguard:pause-clear":
+        // Early resume (the same popup button while paused).
+        if (!this.pause) return undefined;
+        await this.pause.resume();
+        return true;
+
+      case "phishguard:pause-state":
+        if (!this.pause) return undefined;
+        return { until: this.pause.pausedUntil(), durationMs: PAUSE_DURATION_MS } satisfies PauseInfo;
 
       case "phishguard:back": {
         if (senderTabId === undefined) return undefined;
@@ -195,6 +406,17 @@ export class BackgroundController {
       default:
         return undefined; // unknown message: not ours to answer
     }
+  }
+
+  /**
+   * User severity (popup setting, relayed by platform/shared/severity.ts):
+   * forwarded to every engine that opts in (Engine.setSeverity — today the ML
+   * engine). Applies to SUBSEQUENT navigations only: cached verdicts/badges
+   * keep the level they were computed at, a re-navigation re-evaluates — same
+   * "in-memory state is safely lossy" stance as the rest of the controller.
+   */
+  setSeverity(severity: Severity): void {
+    for (const engine of this.engines) engine.setSeverity?.(severity);
   }
 
   /** Platform entry hook: forget everything about a closed tab. */
@@ -218,11 +440,30 @@ export class BackgroundController {
     const verdict = tabId !== undefined ? this.verdicts.get(tabId) : undefined;
     if (!verdict) return { level: "ok", reason: "", domain: "", allowlisted: false };
     const domain = normalize(verdict.url).registrableDomain;
-    return {
+    const state: TabState = {
       level: verdict.level,
       reason: verdictReason(verdict),
       domain,
       allowlisted: domain ? this.allowlist.has(domain) : false,
     };
+    if (!state.allowlisted && this.wantsDomFacts(verdict)) state.wantDomFacts = true;
+    return state;
+  }
+
+  /**
+   * Le sondage DOM (suggestion #1) n'est demandé — et ses faits acceptés — que
+   * lorsque la suspicion a DÉJÀ passé la porte privacy et que rien n'est encore
+   * corroboré : jamais sur la navigation ordinaire, jamais deux fois (le filtre
+   * sur DOM_SIGNALS_ENGINE rend le message idempotent — un doublon regonflerait
+   * le noisy-OR), jamais sur un domaine que l'utilisateur a approuvé.
+   */
+  private wantsDomFacts(verdict: Verdict): boolean {
+    return (
+      verdict.level !== "block" &&
+      verdict.score >= DEFAULT_CONFIG.gateThreshold &&
+      verdict.userAllowlisted !== true &&
+      !this.allowlist.has(normalize(verdict.url).registrableDomain) &&
+      !verdict.signals.some((s) => s.engine === DOM_SIGNALS_ENGINE)
+    );
   }
 }

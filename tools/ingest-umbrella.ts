@@ -2,7 +2,7 @@
 // names, WITH subdomains) instead of Tranco (bare registrable domains only).
 // Rationale: with Tranco, 0.00% of legit training examples carried a subdomain
 // vs 68% of phishing, so the model learned "any subdomain => phishing"
-// (prefixing "www." pushed the legit FPR to ~100% — see remarques.md, rem. 3).
+// (prefixing "www." pushed the legit FPR to ~100% — see train/README.md).
 //
 // Umbrella ranks DNS *popularity*, not legitimacy: it is full of reverse-DNS
 // junk (*.arpa), device/telemetry hostnames, and even malware domains (botnets

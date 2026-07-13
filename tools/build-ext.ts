@@ -29,7 +29,7 @@ import { DATA_PATHS } from "../platform/shared/load-deps.js";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 // Runtime UI files only — README / demo host page stay out of the shipped root.
-const UI_RUNTIME = ["popup.html", "popup.js", "warning.html", "warning.js", "banner.js"];
+const UI_RUNTIME = ["popup.html", "popup.js", "warning.html", "warning.js", "banner.js", "i18n.js"];
 
 const TRANCO = join(root, "train", "data", "tranco.txt");
 // Feed complet courant (pas le split train) : la prod purge avec tout ce qu'elle a.
@@ -50,12 +50,16 @@ const DATA_SOURCES: Record<string, { src: string; hint: string }> = {
     src: join(root, "train", "artifacts", "cnn_meta.json"),
     hint: "entraîner le CNN : python3 train/train_cnn.py (voir train/README.md)",
   },
-  [DATA_PATHS.kanonPrefixes]: {
-    src: join(root, "dist", "kanon", "prefixes.json"),
-    hint: "npm run build:kanon",
+  [DATA_PATHS.cnnUrlModel]: {
+    src: join(root, "train", "artifacts", "cnn_url_model.json"),
+    hint: "entraîner le CNN URL : bash train/run-url-train.sh (voir train/README.md)",
   },
-  [DATA_PATHS.kanonBuckets]: {
-    src: join(root, "dist", "kanon", "buckets.json"),
+  [DATA_PATHS.cnnUrlMeta]: {
+    src: join(root, "train", "artifacts", "cnn_url_meta.json"),
+    hint: "entraîner le CNN URL : bash train/run-url-train.sh (voir train/README.md)",
+  },
+  [DATA_PATHS.kanonBin]: {
+    src: join(root, "dist", "kanon", "kanon.bin"),
     hint: "npm run build:kanon",
   },
 };

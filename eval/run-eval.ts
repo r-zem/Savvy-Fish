@@ -2,7 +2,7 @@ import { evaluateUrl } from "../core/orchestrate.js";
 import { buildEngines, type Platform } from "../core/engines/index.js";
 import { loadBlocklistFromFile } from "./load-blocklist.js";
 import { FixtureCertSource } from "./fixture-cert-source.js";
-import { loadModel } from "./load-model.js";
+import { loadModel, loadUrlModel } from "./load-model.js";
 import { loadPopularDomains } from "./load-legit.js";
 import { BloomFilter } from "../core/bloom.js";
 import { DATASET, type LabeledUrl } from "./dataset.js";
@@ -42,6 +42,8 @@ async function main() {
     blocklist,
     certSource: new FixtureCertSource(platform),
     ml: model ?? undefined,
+    // CNN URL corroboratif (tâche 8) — absent tant que non entraîné (dégradation douce).
+    mlUrl: loadUrlModel() ?? undefined,
     popularDomains,
   });
 

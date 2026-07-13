@@ -5,6 +5,16 @@
 export type VerdictLevel = "ok" | "caution" | "block";
 
 /**
+ * User-chosen protection level (popup setting `phishguard.severity`, décision
+ * 2026-07-08). Storage values map to the UI labels: low = Réduite (fewer FP,
+ * less recall), medium = Modérée (the calibrated default — MUST stay behaviorally
+ * identical to "no severity chosen"), high = Renforcée (more recall, more FP,
+ * the user accepts a bigger allowlist). Only the SUSPICION side moves: certainty
+ * engines (blocklist), the privacy gate and the P3 fast path ignore severity.
+ */
+export type Severity = "low" | "medium" | "high";
+
+/**
  * The normalized view of a navigation target that every engine receives.
  * Phase 0 fills these naively; Phase 1 replaces `registrableDomain` (real
  * Public Suffix List) and `skeleton` (punycode decode + TR39 confusable fold).
@@ -41,6 +51,12 @@ export interface Signal {
   detail: string;
   /** True if producing this signal caused data to leave the device. */
   leaked?: boolean;
+  /**
+   * Raw numbers behind the signal (e.g. ml p / logit / percentile). NEVER
+   * rendered by the user-facing UI (P4: the saturated probability misleads);
+   * printed by dev tooling only (ui:warning-preview, PHISHGUARD_DEBUG).
+   */
+  debug?: Record<string, number>;
 }
 
 /**
@@ -67,6 +83,14 @@ export interface Engine {
    */
   readonly bypassableByAllowlist: boolean;
   analyze(target: NormalizedTarget, priorSuspicion: number): Promise<Signal[]>;
+  /**
+   * Optional: engines whose behavior depends on the user severity implement
+   * this (today: ml-lookalike). Called by the controller at init and on every
+   * `phishguard.severity` storage change; never called in eval/tests unless the
+   * bench opts in (SEVERITY=) — absent calls mean "medium", the calibrated
+   * default, so bench numbers are unchanged by construction.
+   */
+  setSeverity?(severity: Severity): void;
 }
 
 /**
@@ -74,9 +98,20 @@ export interface Engine {
  * vouched for. Injected into the orchestrator like the blocklist / certSource.
  * `has` MUST be synchronous — the platform side keeps an in-memory mirror. This
  * is 100% local state; nothing about it ever leaves the device.
+ *
+ * TWO TIERS (décision utilisateur 2026-07-05, fin de l'« in-silençable »):
+ *   - `has`: the ORDINARY trust tier. Silences the *suspicion* engines only
+ *     (asymmetric bypass) — a blocklist hit still blocks, so a match stays
+ *     visible even on a trusted domain.
+ *   - `hasBlocklistOverride`: the REINFORCED tier. The user force-trusted this
+ *     domain DESPITE a blocklist match (behind extra interstitial friction), so
+ *     the certainty engines are silenced too. Override implies ordinary trust
+ *     (`has` returns true for both). Optional: omitted in eval/tests → no
+ *     override → byte-for-byte the pre-override flow.
  */
 export interface Allowlist {
   has(registrableDomain: string): boolean;
+  hasBlocklistOverride?(registrableDomain: string): boolean;
 }
 
 /** The orchestrator's output for a single URL. */

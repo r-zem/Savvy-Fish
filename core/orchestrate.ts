@@ -19,11 +19,20 @@ import { combine, decide, DEFAULT_CONFIG } from "./score.js";
  *
  * ASYMMETRIC ALLOWLIST BYPASS. A domain on the user's allowlist skips the
  * suspicion engines (lookalike, ml-lookalike, cert) — the user is saying "stop
- * *guessing* this site is shady". It does NOT exempt the certainty engines
- * (blocklist): if the site later shows up in a known-phishing feed it still
- * blocks, with `userAllowlisted` set so the UI can explain. The user can never
- * silence an *confirmed* malicious verdict, only a guess. When `allowlist` is
+ * *guessing* this site is shady". Ordinary trust does NOT exempt the certainty
+ * engines (blocklist): if the site shows up in a known-phishing feed it still
+ * blocks, with `userAllowlisted` set so the UI can explain. When `allowlist` is
  * omitted (eval, tests), behaviour is byte-for-byte the pre-allowlist flow.
+ *
+ * REINFORCED BLOCKLIST OVERRIDE (décision utilisateur 2026-07-05, fin de
+ * l'« in-silençable »). A blocklist FP (poisoned feed: whole www.google.com
+ * banned) used to be unsilenceable. Now a domain the user *force-trusted* behind
+ * extra interstitial friction (`hasBlocklistOverride`) ALSO skips the certainty
+ * engines — the block becomes durably silenceable. This is a SECOND, stronger
+ * tier than the ordinary allowlist: a plain trust still lets the blocklist fire
+ * (so the match stays visible); only the reinforced override silences it. The
+ * asymmetry survives — the user silences a guess with one click, a *fact* only
+ * with the reinforced confirmation.
  *
  * FAMILIAR-DOMAIN FAST PATH (same asymmetry, different trigger). A registrable
  * in `popularDomains` (Tranco top-N minus private PSL suffixes) also skips the
@@ -46,11 +55,18 @@ export async function evaluateUrl(
 ): Promise<Verdict> {
   const target = normalize(rawUrl);
 
-  const allowlisted = allowlist?.has(target.registrableDomain) === true;
-  const familiar = allowlisted || popularDomains?.has(target.registrableDomain) === true;
-  const active = familiar
-    ? engines.filter((e) => !e.bypassableByAllowlist)
-    : engines;
+  const reg = target.registrableDomain;
+  const allowlisted = allowlist?.has(reg) === true;
+  const overridden = allowlist?.hasBlocklistOverride?.(reg) === true;
+  const familiar = allowlisted || popularDomains?.has(reg) === true;
+  // Two independent skips: familiarity drops the *suspicion* engines; a reinforced
+  // override drops the *certainty* engines (the only non-bypassable ones — the
+  // blocklist). A domain with neither runs everything (eval/tests path).
+  const active = engines.filter((e) => {
+    if (familiar && e.bypassableByAllowlist) return false;
+    if (overridden && !e.bypassableByAllowlist) return false;
+    return true;
+  });
 
   const open = active.filter((e) => !e.gatedBySuspicion);
   const gated = active.filter((e) => e.gatedBySuspicion);
