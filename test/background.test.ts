@@ -197,6 +197,49 @@ describe("proceed — one-shot session bypass (no redirect loop)", () => {
   });
 });
 
+// Pre-store hardening: the controller navigates ONLY to the web. A message
+// carrying a `javascript:` / `data:` URL must never reach tabs.update(), where
+// it would run with the target page's authority.
+describe("navigation guard — only http(s) URLs may reach tabs.update", () => {
+  const HOSTILE = ["javascript:alert(1)", "data:text/html,<script>alert(1)</script>", "file:///etc/passwd", "not a url"];
+
+  it.each(HOSTILE)("proceed rejects %s (no navigation, no bypass)", async (url) => {
+    const { controller, browser } = controllerWith([makeEngine("e", { signals: [blockSignal] })]);
+    await controller.onNavigation(1, PHISH);
+
+    expect(await controller.onMessage({ type: "phishguard:proceed", url }, 1)).toBeUndefined();
+    expect(browser.calls.some((c) => c.startsWith("update:"))).toBe(false);
+    // and the one-shot bypass was NOT armed: the real URL still blocks
+    expect(await controller.onNavigation(1, PHISH)).not.toBeNull();
+  });
+
+  it.each(HOSTILE)("allowlist-add trusts the domain but refuses to navigate to %s", async (url) => {
+    const { controller, browser, allowlist } = controllerWith([makeEngine("e", { signals: [blockSignal] })]);
+
+    expect(await controller.onMessage({ type: "phishguard:allowlist-add", domain: "example.com", url }, 1)).toBe(true);
+    expect(allowlist.has("example.com")).toBe(true); // the trust decision still stands
+    expect(browser.calls.some((c) => c.startsWith("update:"))).toBe(false);
+  });
+
+  it.each(HOSTILE)("allowlist-override-add likewise refuses to navigate to %s", async (url) => {
+    const { controller, browser, allowlist } = controllerWith([makeEngine("e", { signals: [blocklistSignal] })]);
+
+    expect(
+      await controller.onMessage({ type: "phishguard:allowlist-override-add", domain: "example.com", url }, 1),
+    ).toBe(true);
+    expect(allowlist.hasBlocklistOverride("example.com")).toBe(true);
+    expect(browser.calls.some((c) => c.startsWith("update:"))).toBe(false);
+  });
+
+  it("http and https still go through untouched", async () => {
+    const { controller, browser } = controllerWith([makeEngine("e", { signals: [blockSignal] })]);
+    await controller.onMessage({ type: "phishguard:proceed", url: PHISH }, 1);
+    await controller.onMessage({ type: "phishguard:proceed", url: "http://plain.example/x" }, 2);
+    expect(browser.calls).toContain(`update:1:${PHISH}`);
+    expect(browser.calls).toContain("update:2:http://plain.example/x");
+  });
+});
+
 describe("back — return to safety without looping (Chrome history quirk)", () => {
   it("goBack, then a re-commit of the blocked URL triggers a second goBack instead of a re-warn", async () => {
     const { controller, browser } = controllerWith([makeEngine("e", { signals: [blockSignal] })]);

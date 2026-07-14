@@ -65,7 +65,7 @@ construction (validation is by real use, like the cert engine).
 | `shared/surface.ts` | `Verdict` → badge spec / human reason. | `test/surface.test.ts` |
 | `shared/user-allowlist.ts` | Durable allowlist: `storage.local` + sync in-memory mirror. Also exports the shared `getStorage()` slice. | `test/user-allowlist.test.ts` |
 | `shared/severity.ts` | Popup « Protection » setting → engine: reads `phishguard.severity` at init + `storage.onChanged`, forwards via `controller.setSeverity()` (→ `Engine.setSeverity?`, today the ML engine). The popup WRITES the key directly — no message. Default/invalid → `medium`, the calibrated point. | `test/severity.test.ts` |
-| `shared/pause.ts` | Temporary pause: **`PAUSE_DURATION_MS`** (30 min — THE product constant, not a setting/flag; change it there if we change our mind) + `PauseState` (deadline in `storage.local` `phishguard.pauseUntil`, sync in-memory mirror + `onChanged` resync — allowlist pattern). Written background-side on the popup's `phishguard:pause*` messages. | `test/pause.test.ts` |
+| `shared/pause.ts` | Temporary pause: **`PAUSE_DURATION_MS`** (1 h — THE product constant, not a setting/flag; change it there if we change our mind) + `PauseState` (deadline in `storage.local` `phishguard.pauseUntil`, sync in-memory mirror + `onChanged` resync — allowlist pattern). Written background-side on the popup's `phishguard:pause*` messages. | `test/pause.test.ts` |
 | `chrome/background.ts` | Entry: init + `onCommitted` → controller → `tabs.update`. | — (thin) |
 | `firefox/background.ts` | Entry: init + blocking `onHeadersReceived` → cert cache → controller → `redirectUrl`. | — (thin) |
 | `firefox/local-cert-source.ts` | `getSecurityInfo` → `CertFacts` (pure part tested). | `test/cert.test.ts` |
@@ -95,9 +95,9 @@ see `ui/README.md`, Language).
 | `phishguard:proceed` | `{url}` | warning | `true` | arm ONE-SHOT bypass for (senderTab, url), navigate there. Badge stays red. Never persisted. |
 | `phishguard:back` | — | warning | `true` | `tabs.goBack`; fallback: close the tab. Arms the back-suppression (below). |
 | `phishguard:check-url` | `{url}` | popup | `UrlCheckResult` `{level, domain, reason, detail, engine}`, or `{level:"invalid"}` for unevaluable input | none — evaluates a TYPED address (check bar) through the same `evaluateUrl` as a navigation (allowlist + P3 + engines), with zero side effects: no verdict cache, no badge, no redirect. Schemeless input gets `https://` prepended. |
-| `phishguard:pause` | — | popup | `PauseInfo` `{until, durationMs}` | suspend the WHOLE protection — blocklist included (the pause replaces uninstalling; no allowlist-style asymmetry, it is time-bounded instead) — for `PAUSE_DURATION_MS` (`shared/pause.ts`, 30 min). Deadline persisted (`phishguard.pauseUntil`); automatic resume at expiry, checked per navigation (no timer). `check-url` stays live (explicit user request). Applies to subsequent navigations (cached verdicts keep their badge). |
+| `phishguard:pause` | — | popup | `PauseInfo` `{until, durationMs}` | suspend the WHOLE protection — blocklist included (the pause replaces uninstalling; no allowlist-style asymmetry, it is time-bounded instead) — for `PAUSE_DURATION_MS` (`shared/pause.ts`, 1 h). Deadline persisted (`phishguard.pauseUntil`); automatic resume at expiry, checked per navigation (no timer). `check-url` stays live (explicit user request). Applies to subsequent navigations (cached verdicts keep their badge). |
 | `phishguard:pause-clear` | — | popup | `true` | resume protection now (the same popup button while paused) |
-| `phishguard:pause-state` | — | popup | `PauseInfo` `{until, durationMs}` (`until` 0 = not paused) | none — `durationMs` is how the popup labels its button (« 30 min ») from the single constant |
+| `phishguard:pause-state` | — | popup | `PauseInfo` `{until, durationMs}` (`until` 0 = not paused) | none — `durationMs` is how the popup labels its button (« 1 h ») from the single constant |
 
 Unknown/malformed messages get `undefined` — pages can't crash the background.
 Web pages themselves cannot message us (no `externally_connectable`); only our
@@ -235,15 +235,29 @@ is wrong.
   the URL engines still cover it. (Suggestion #2, the password-focus alert,
   would be the event-driven follow-up.)
 
-## Hardening backlog (Phase 6, pre-store)
+## Pre-store hardening (DONE — 2026-07-13)
 
-- The `url` carried by `phishguard:proceed` / `phishguard:allowlist-add` /
-  `phishguard:allowlist-override-add` is not validated before `tabs.update`.
-  Only our own pages can message us (no `externally_connectable`) and browsers
-  refuse `javascript:`/`data:` top-level navigations from `tabs.update`, but
-  belt-and-braces says: check `http(s):` in the controller before navigating
-  (warning.html reads its params from the query string and IS web-accessible).
-- `ui/warning.html` sits in `web_accessible_resources` on both manifests. It is
-  **required on Firefox** (a blocking `redirectUrl` to an extension page must be
-  web-accessible) but droppable on Chrome (`tabs.update` needs no exposure) —
-  split the manifests' entry when packaging for the stores.
+- **The controller navigates only to the web.** `isNavigableUrl()` (background.ts)
+  gates every URL arriving by message — `phishguard:proceed`,
+  `phishguard:allowlist-add`, `phishguard:allowlist-override-add` — on
+  `http:`/`https:` before it can reach `tabs.update`. Defence in depth: only our
+  own pages can message us (no `externally_connectable`) and browsers already
+  refuse `javascript:`/`data:` top-level navigations from `tabs.update` — but
+  warning.html reads its params from the query string, so the URL is attacker-
+  shaped input by construction. A rejected `proceed` also leaves the one-shot
+  bypass **unarmed** (locked by `test/background.test.ts`, "navigation guard").
+  Note `allowlist-add` still records the trust decision and merely skips the
+  navigation: the two are independent.
+- **`ui/warning.html` is web-accessible on Firefox only.** Firefox needs it (a
+  blocking `redirectUrl` to an extension page must be web-accessible); Chrome
+  reaches the interstitial with `tabs.update` from the background — an
+  extension-initiated navigation, which `web_accessible_resources` does not
+  govern (it governs access **from a web page**). Exposing it on Chrome would let
+  any site replay our warning screen in an iframe and fingerprint the extension.
+  Chrome's entry now lists only what a web page actually loads: `ui/i18n.js` and
+  the assets the banner content script injects.
+  ⚠️ **Unverified in a real Chrome.** A headless harness could not drive tabs
+  (even the positive control failed), so this rests on the documented semantics,
+  not on a measurement. Check once: block a site in Chrome → the interstitial
+  must still appear. If it comes up blank, put `ui/warning.html` (+ `ui/warning.js`)
+  back into `platform/chrome/manifest.json`'s `web_accessible_resources`.

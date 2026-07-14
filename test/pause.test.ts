@@ -5,7 +5,7 @@ import type { StorageChange, StorageNamespaceLike } from "../platform/shared/use
 // Pause temporaire (suggestion #7) : UN timestamp d'expiration persisté
 // (phishguard.pauseUntil), miroir mémoire synchrone + resync onChanged — même
 // moule que UserAllowlist/severity. La durée est LA constante PAUSE_DURATION_MS
-// (30 min, décision produit — pas un réglage), verrouillée ici.
+// (1 h, décision produit — pas un réglage), verrouillée ici.
 
 type Listener = (changes: Record<string, StorageChange>, areaName: string) => void;
 
@@ -29,8 +29,8 @@ function fakeStorage(initial: Record<string, unknown>) {
 }
 
 describe("PAUSE_DURATION_MS — la décision produit", () => {
-  it("vaut 30 min (changer d'avis = changer la constante, pas un flag)", () => {
-    expect(PAUSE_DURATION_MS).toBe(30 * 60 * 1000);
+  it("vaut 1 h (changer d'avis = changer la constante, pas un flag)", () => {
+    expect(PAUSE_DURATION_MS).toBe(60 * 60 * 1000);
   });
 });
 

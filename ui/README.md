@@ -32,7 +32,7 @@ How it is all wired (messages, background) lives in `platform/README.md`.
 |------|---------|----------|
 | `warning.html` + `warning.js` | Full-page block interstitial | `block` verdict (tab redirected here) |
 | `banner.js` + `banner-demo.html` | Dismissible top banner (content script) + a demo host page | `caution` verdict |
-| `popup.html` + `popup.js` | Toolbar popup: check-an-address bar + status + allowlist manager (with `.json` export / import / clear-all under the list) + temporary-pause button (30 min, one click — see below) + settings sub-view (gear button) | click on the extension icon |
+| `popup.html` + `popup.js` | Toolbar popup: check-an-address bar + status + allowlist manager (with `.json` export / import / clear-all under the list) + temporary-pause button (1 h, one click — see below) + settings sub-view (gear button) | click on the extension icon |
 | `i18n.js` | No surface of its own: the fr/en dictionaries + `PGI18N` helpers, loaded BEFORE each script above (see **Language**) | — |
 
 Data reaches these pages locally only — a query string in the previews, a runtime
@@ -332,7 +332,7 @@ fake the answer; without those params the bar answers « Vérification
 impossible ici. »
 
 The popup's **temporary-pause button** (bottom of the main view) suspends the
-whole protection — blocklist included — for 30 min with automatic resume; while
+whole protection — blocklist included — for 1 h with automatic resume; while
 paused the button turns into « Reprendre la protection » above an amber status
 line (time alone when the deadline is today, date added past midnight). The
 duration in the label is formatted (min or h) from the background's `durationMs`

@@ -9,7 +9,10 @@ Machine : Ubuntu/ThinkPad, `python3` (jamais `python`), venv `.venv`.
 contrat (décisions, invariants, chiffres de référence, tâches) ; `README.md` =
 vitrine/tour du projet ; `core/kanon/README.md` = TOUT le sous-système blocklist ;
 `platform/README.md` = TOUT le câblage extension ; `train/README.md` = pipeline
-d'entraînement ; `ui/README.md` = guide du designer (carte « changer X → éditer Y »).
+d'entraînement ; `ui/README.md` = guide du designer (carte « changer X → éditer Y ») ;
+**`store/README.md` = TOUT le dépôt sur les stores** (paquet, zip des sources, textes des
+fiches, justifications de permissions, notes aux relecteurs, checklist de publication) ;
+`PRIVACY.md` = politique de confidentialité PUBLIQUE (fr+en, à héberger à une URL).
 
 ## Commandes
 - `npm run check` = typecheck + tests + build blocklist + eval. **Doit passer avant de conclure une tâche.**
@@ -359,17 +362,12 @@ vetté Tranco + union Tranco en www. — 698k hostnames, 54-76 % AVEC sous-domai
   pas mieux sans nouveau corpus.
 
 ## Tâches à venir
-0. **À VALIDER EN NAVIGATEUR (prochaine session, avant le reste)** — trois chantiers finis
-   côté code attendent la MÊME session de validation : format binaire `kanon.bin`, allowlist
-   override (fin de l'in-silençable), blocklist reconstruite (union + alive-check ; CSV
-   compromis RETIRÉ 2026-07-09 → source = phishing.txt + feeds-extra, `kanon.bin` ~1,8 Mo).
-   Procédure : `npm run build:ext:firefox` (COPIE le kanon.bin courant, ~1,8 Mo) → recharger
-   `dist/firefox` → vérifier : domaine du feed vivant (ex. `aucollections.com`) → interstitiel ;
-   `www.google.com` / `docs.google.com` → ok ; flux override (double case → « Forcer la
-   confiance ») → site accessible DURABLEMENT ; un domaine allowlisté ORDINAIRE reste bloqué
-   par la blocklist. Ensuite : relancer `npm run kanon:audit` sur le NOUVEL artefact
-   (l'ancienne revue était liée à l'ancien artefact, supprimée), revue humaine des candidats,
-   `--purge` gated ; puis cocher dans Fait.
+0. **Validation navigateur = FAITE, en continu** (confirmé par l'utilisateur 2026-07-13) :
+   il teste en temps réel dans le navigateur au fil de chaque chantier — ne PAS reprogrammer
+   de « session de validation » groupée, ne pas traiter les chantiers récents (kanon.bin,
+   override allowlist, CNN URL, signaux DOM, url-lure, pause, check-url, import/export,
+   sévérité, langue) comme du code jamais exercé. Reliquat éventuel : `npm run kanon:audit`
+   sur l'artefact COURANT (revue humaine des candidats, `--purge` gated).
 1. **Strate 1 — enrichir le moteur cert (Firefox)** : âge du cert + émetteur/auto-signé, règles
    DÉTERMINISTES, signal **corroboratif/gated jamais bloquant seul**, zéro requête. Test crucial :
    cert récent Let's Encrypt sur site banal → ne bloque RIEN. (Non mesurable en offline : le cert
@@ -377,20 +375,43 @@ vetté Tranco + union Tranco en www. — 698k hostnames, 54-76 % AVEC sous-domai
 2. **Calibration en usage réel ~1 semaine** (reliquat Phase 5) : seuils `caution`/ML selon
    ressenti, décider ce qui mérite du polish UI en Phase 6 (logo/couleurs/copy finaux,
    centraliser la palette dupliquée popup.js/surface.ts — cf. `ui/README.md`).
-3. **Phase 6 — distribution** : Chrome Web Store + AMO. Restant côté blocklist (le format
-   compact `kanon.bin` est fait) : (a) **pipeline de fraîcheur** — job qui refait
-   alive-check + `build:kanon` depuis les feeds (fenêtre 30-60 j : un phishing meurt en
-   heures/jours) et publie `kanon.bin` en hébergement STATIQUE (pas un serveur applicatif —
-   arbitrage tranché : kanon LOCAL, `HttpConfirmer` = option future si le feed dépasse
-   plusieurs millions d'entrées) ; (b) **update côté extension** — téléchargement périodique
-   du bin (storage/IndexedDB, rechargement moteur) + ligne explicite dans la politique
-   privacy (téléchargement indépendant de la navigation ≠ fuite). Côté store :
-   permissions minimales, politique privacy explicite (« aucune donnée de navigation ne
-   quitte la machine »), licence, lint (review AMO/CWS), version/description package.json.
-   **Durcissement pré-store** (cf. `platform/README.md`, backlog) : valider `http(s):` sur
-   les URLs des messages `proceed`/`allowlist-add` avant `tabs.update` ; retirer
-   `warning.html` des `web_accessible_resources` côté Chrome (requis seulement par le
-   `redirectUrl` Firefox).
+3. **Phase 6 — distribution : RÉF = `store/README.md`** (paquet, zip des sources, textes des
+   fiches fr/en, single purpose, justifications de permissions, notes aux relecteurs,
+   captures, checklist). Politique publique = `PRIVACY.md` (fr+en). Licence = `LICENSE`
+   (**GPL-3.0-or-later**, texte FSF ; copyright « Savvy Fish <notphished@protonmail.com> » ;
+   `package.json` porte `license`+`author`). Décisions figées 2026-07-13 :
+   - **Identité IRRÉVERSIBLE** : id gecko `{04ac9e5e-ba31-406f-80b7-8de7e3851053}` (UUID, PAS
+     la forme e-mail — le mail reste le compte dev). Le changer = nouvelle extension, les
+     installés ne reçoivent plus de MAJ. **Versions : 0.9.x en privé, 1.0.0 RÉSERVÉE au
+     lancement** (un numéro envoyé à AMO est brûlé à vie, canal unlisted compris).
+   - **Paquet = `dist/<browser>/` SEUL, ~3,9 Mo zippé** (50× sous la limite AMO de 200 Mo) :
+     `train/data` est une entrée de BUILD (tranco+phishing → `popular-domains.json` ; feeds →
+     `kanon.bin`), aucun feed brut embarqué. Zipper depuis l'INTÉRIEUR du dossier.
+   - **Fraîcheur blocklist v1 = la liste voyage DANS l'extension** (mise à jour par le store,
+     auto chez l'utilisateur en ~24 h). Le téléchargement séparé d'un `kanon.bin` statique est
+     ÉCARTÉ pour la v1 : coût réseau marginal NUL par le store (le navigateur interroge déjà
+     Mozilla/Google chaque jour) vs un hôte de plus qui voit IP+cadence ⇒ la voie store est la
+     MEILLEURE des deux côté privacy, et préserve la phrase forte « aucune requête ». Prix =
+     latence (cadence + file de relecture) ⇒ publier toutes les 1-2 semaines. Rouvrir SEULEMENT
+     si l'usage réel montre du phishing frais raté qu'un bin quotidien aurait attrapé.
+   - **Argument de revue (vérifié) : le bundle livré ne contient AUCUN endpoint réseau.**
+     esbuild tree-shake `HttpConfirmer` (kanon distant) et `ct-source` (crt.sh) — absents de
+     `background.js` ; les seuls `fetch()` visent `runtime.getURL(...)` (fichiers embarqués).
+     Preuve en une commande : `grep -E "https?://" dist/firefox/background.js` (ne sort que des
+     regex de schéma + le filtre webRequest). Ne pas casser ça : tout import qui rendrait ces
+     modules atteignables réintroduirait une adresse de serveur dans le paquet.
+   - **Durcissement pré-store FAIT** (2026-07-13, détail = `platform/README.md`) :
+     `isNavigableUrl()` filtre `http(s):` sur les URLs des messages `proceed`/`allowlist-add`/
+     `allowlist-override-add` avant `tabs.update` (13 tests, « navigation guard ») ;
+     `warning.html` retiré des `web_accessible_resources` de CHROME (Firefox en a besoin pour
+     son `redirectUrl`, pas Chrome qui passe par `tabs.update`). ⚠️ **Ce dernier point n'est PAS
+     vérifié en vrai Chrome** (harnais headless incapable de piloter les onglets, témoin positif
+     en échec) : au prochain test Chrome, bloquer un site → l'interstitiel doit s'afficher ; page
+     blanche ⇒ remettre `ui/warning.html`+`ui/warning.js` dans le manifest Chrome.
+   **Restant** : (a) héberger `PRIVACY.md` et remplacer les `<URL>` des fiches ; (b) captures
+   1280×800 ; (c) compte CWS (5 $). Le zip des SOURCES est déjà reproductible tel quel (vérifié
+   2026-07-13 : modèles CNN + CNN URL, `blocklist-feed.alive.txt`, phishing.txt et tranco.txt
+   sont TOUS versionnés — ne pas les croire manquants).
 4. **Correctifs FP typosquat (~90 FP block au banc)** : compléter `brands.legit` avec les
    domaines réels des marques (googlemail.com, google ccTLD, microsoftonline.cn,
    office365.cn…) — le plus rentable, sert DEUX usages (typosquats + vetting blocklist) ;
@@ -454,8 +475,8 @@ vetté Tranco + union Tranco en www. — 698k hostnames, 54-76 % AVEC sous-domai
 - **Pause temporaire ✅ CODE** (2026-07-13, suggestion #7) : bouton unique en bas du
   popup — suspend TOUTE la protection, **blocklist comprise** (la pause remplace la
   désinstallation ; pas d'asymétrie façon allowlist, elle est bornée dans le temps à
-  la place) pendant **`PAUSE_DURATION_MS` = 30 min** (révisé le jour même, d'abord
-  24 h ; constante dans `platform/shared/pause.ts`, UNE source — décision produit
+  la place) pendant **`PAUSE_DURATION_MS` = 1 h** (24 h → 30 min le 2026-07-13,
+  → 1 h le 2026-07-14 ; constante dans `platform/shared/pause.ts`, UNE source — décision produit
   changeable là, PAS un réglage ni un flag ; le popup formate la durée — min ou h —
   depuis `durationMs` de la réponse, jamais en dur ; échéance affichée heure seule le
   jour même, date ajoutée passé minuit). Échéance dans storage.local (`phishguard.pauseUntil`, pattern

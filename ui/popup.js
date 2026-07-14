@@ -397,14 +397,14 @@
   // --- Temporary pause --------------------------------------------------------
   // One button: suspend the WHOLE protection (blocklist included) until the
   // background's deadline, resume early with the same button. The duration is
-  // PAUSE_DURATION_MS in platform/shared/pause.ts (30 min today) — the popup
+  // PAUSE_DURATION_MS in platform/shared/pause.ts (1 h today) — the popup
   // formats the answer's durationMs (min or h), never hardcoded, so changing
   // the constant changes the label too. State lives background-side (storage
   // phishguard.pauseUntil); this stays a dumb renderer of phishguard:pause /
   // pause-clear / pause-state.
   var lastPause = null; // {until, durationMs} — kept for language repaints
 
-  // "30 min" / "24 h" — both units read the same in fr and en.
+  // "30 min" / "1 h" — both units read the same in fr and en.
   function pauseDurationLabel(ms) {
     return ms >= 36e5 ? Math.round(ms / 36e5) + " h" : Math.round(ms / 6e4) + " min";
   }
@@ -414,7 +414,7 @@
     var btn = $("pause-btn");
     var status = $("pause-status");
     if (info.until > Date.now()) {
-      // Same-day deadline (the norm at 30 min): time alone. Date added only
+      // Same-day deadline (the norm at 1 h): time alone. Date added only
       // when the pause crosses midnight — or if the constant grows again.
       var d = new Date(info.until);
       var now = new Date();
@@ -435,11 +435,11 @@
   }
 
   // Standalone preview (no background): ?paused=1 fakes an active pause; the
-  // 30 min below is preview-only decor — the real value always comes from the
+  // 1 h below is preview-only decor — the real value always comes from the
   // background's durationMs.
   function demoPause() {
     var paused = new URLSearchParams(location.search).get("paused") === "1";
-    return { until: paused ? Date.now() + 18e5 : 0, durationMs: 18e5 };
+    return { until: paused ? Date.now() + 36e5 : 0, durationMs: 36e5 };
   }
 
   $("pause-btn").onclick = function () {

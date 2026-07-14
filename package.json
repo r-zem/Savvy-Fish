@@ -1,9 +1,11 @@
 {
   "name": "phishguard",
-  "version": "1.0.0",
+  "version": "0.9.0",
   "private": true,
   "type": "module",
   "description": "Privacy-first, cross-browser anti-phishing extension.",
+  "author": "Savvy Fish <notphished@protonmail.com>",
+  "license": "GPL-3.0-or-later",
   "scripts": {
     "build:blocklist": "tsx tools/build-blocklist.ts",
     "build:kanon": "tsx tools/build-kanon.ts",

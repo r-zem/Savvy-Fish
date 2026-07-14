@@ -76,7 +76,7 @@ export interface PauseApi {
 }
 
 /** Response to `phishguard:pause` / `phishguard:pause-state`. `durationMs`
- *  echoes PAUSE_DURATION_MS so the popup labels its button ("… (24 h)") from
+ *  echoes PAUSE_DURATION_MS so the popup labels its button ("… (1 h)") from
  *  the single constant in shared/pause.ts — never hardcoded UI-side. */
 export interface PauseInfo {
   until: number;
@@ -143,6 +143,23 @@ function checkCandidateUrl(raw: string): string | null {
     return url.hostname.includes(".") ? url.href : null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Guard on every URL a MESSAGE asks the controller to navigate to (`proceed`,
+ * `allowlist-add`, `allowlist-override-add`). The interstitial is the intended
+ * sender, but the controller must never hand tabs.update() a scheme it has not
+ * vetted: `javascript:` / `data:` would run in the tab with the target page's
+ * authority. The extension only ever navigates to the web.
+ */
+function isNavigableUrl(raw: unknown): raw is string {
+  if (typeof raw !== "string" || !raw) return false;
+  try {
+    const { protocol } = new URL(raw);
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
   }
 }
 
@@ -299,7 +316,7 @@ export class BackgroundController {
         // Warning-page flow: proceed to the target after trusting the domain.
         // No bypass needed — the allowlist now silences the suspicion engines;
         // a blocklist hit would STILL block (asymmetry), which is correct.
-        if (typeof msg.url === "string" && msg.url && senderTabId !== undefined) {
+        if (isNavigableUrl(msg.url) && senderTabId !== undefined) {
           await this.adapter.updateTab(senderTabId, msg.url);
         }
         return true;
@@ -311,7 +328,7 @@ export class BackgroundController {
         // this exempts the certainty engines too, so re-navigation passes.
         if (typeof msg.domain !== "string" || !msg.domain) return undefined;
         await this.allowlist.addOverride(msg.domain);
-        if (typeof msg.url === "string" && msg.url && senderTabId !== undefined) {
+        if (isNavigableUrl(msg.url) && senderTabId !== undefined) {
           await this.adapter.updateTab(senderTabId, msg.url);
         }
         return true;
@@ -350,7 +367,7 @@ export class BackgroundController {
         return true;
 
       case "phishguard:proceed": {
-        if (typeof msg.url !== "string" || !msg.url || senderTabId === undefined) return undefined;
+        if (!isNavigableUrl(msg.url) || senderTabId === undefined) return undefined;
         this.proceedBypass.set(senderTabId, msg.url);
         await this.adapter.updateTab(senderTabId, msg.url);
         return true;

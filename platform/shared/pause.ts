@@ -12,11 +12,11 @@ import { getStorage, type StorageNamespaceLike } from "./user-allowlist.js";
 // Aucun timer : l'échéance est testée à chaque navigation, l'expiration vaut
 // reprise. Sans storage (Node, banc, tests) : pur mémoire, tout fonctionne.
 
-/** Durée de la pause. DÉCISION PRODUIT (2026-07-13, révisée le jour même :
- *  30 min, initialement 24 h) : une seule durée, pas un réglage ni un flag —
+/** Durée de la pause. DÉCISION PRODUIT (2026-07-13 : 24 h → 30 min ;
+ *  2026-07-14 : 1 h) : une seule durée, pas un réglage ni un flag —
  *  si on change d'avis, on change CETTE constante (le popup formate la durée
  *  — min ou h — depuis la réponse du background, jamais en dur). */
-export const PAUSE_DURATION_MS = 30 * 60 * 1000;
+export const PAUSE_DURATION_MS = 60 * 60 * 1000;
 
 export const PAUSE_KEY = "phishguard.pauseUntil";
 
