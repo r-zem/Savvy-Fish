@@ -141,7 +141,8 @@ Le moteur court-circuite en tête d'`analyze()` si
 - **toute liste `train/data/feeds-extra/*.txt`** (ajouts manuels : un hôte ou une
   URL par ligne, `#` = commentaire) — incluse d'office par l'alive-check (§8bis).
 
-Ces fichiers vivent dans `train/data/` (**non versionnés**, comme les gros feeds).
+`phishing.txt` et `feeds-extra/` sont versionnés (build reproductible depuis le
+dépôt) ; le reste de `train/data/` (corpus d'entraînement dérivés) ne l'est pas.
 Les listes extra n'alimentent QUE la blocklist — ni l'entraînement, ni la purge P3
 (qui lit `phishing.txt`). Un domaine mort dans le flux est inoffensif (il ne se
 visite pas) mais alourdit l'artefact — d'où l'alive-filter (§8bis) qui ne garde

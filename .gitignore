@@ -1,6 +1,14 @@
 node_modules/
 *.log
 dist/
-train/data/url/cc-cache/
 .venv/
 .aider*
+
+# train/data/ = gros corpus dérivés, privés. Exception : les 4 entrées lues
+# par le build (cf. store/README.md « Le zip des sources »), gardées
+# publiques pour que le build reste reproductible depuis le dépôt seul.
+train/data/*
+!train/data/tranco.txt
+!train/data/phishing.txt
+!train/data/blocklist-feed.alive.txt
+!train/data/feeds-extra/

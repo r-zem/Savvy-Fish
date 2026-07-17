@@ -412,7 +412,13 @@ vetté Tranco + union Tranco en www. — 698k hostnames, 54-76 % AVEC sous-domai
    **Restant** : (a) héberger `PRIVACY.md` et remplacer les `<URL>` des fiches ; (b) captures
    1280×800 ; (c) compte CWS (5 $). Le zip des SOURCES est déjà reproductible tel quel (vérifié
    2026-07-13 : modèles CNN + CNN URL, `blocklist-feed.alive.txt`, phishing.txt et tranco.txt
-   sont TOUS versionnés — ne pas les croire manquants).
+   sont TOUS versionnés — ne pas les croire manquants). **Dépôt public GitHub (2026-07-17)** :
+   `train/data/` est privé (gros corpus dérivés, ~1,7 Go) SAUF les 4 entrées ci-dessus
+   (`tranco.txt`, `phishing.txt`, `blocklist-feed.alive.txt`, `feeds-extra/`) qui restent
+   versionnées — la reproductibilité du build depuis le dépôt seul est préservée ; seuls les
+   corpus d'entraînement bruts (ré-générables depuis Phishing.Database + Umbrella, cf.
+   `train/README.md`) ne sont plus dans l'historique public. `.venv/` et les artefacts `aider`
+   purgés de l'historique (bloat, aucun secret trouvé à l'audit).
 4. **Correctifs FP typosquat (~90 FP block au banc)** : compléter `brands.legit` avec les
    domaines réels des marques (googlemail.com, google ccTLD, microsoftonline.cn,
    office365.cn…) — le plus rentable, sert DEUX usages (typosquats + vetting blocklist) ;

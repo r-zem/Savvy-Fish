@@ -28,6 +28,12 @@ an honest split. The trap: splitting by URL leaks, because the blocklist
 domain during training. So we split by **registrable domain** — every URL of a
 domain goes to one side only.
 
+> `train/data/` is mostly **not versioned** in this repo (large derived corpora —
+> hundreds of MB, regenerate them yourself following the steps below). The
+> exceptions are `phishing.txt`, `tranco.txt`, `blocklist-feed.alive.txt` and
+> `feeds-extra/`, kept versioned so the extension build stays reproducible from
+> the repo alone (see `store/README.md`).
+
 1. Collect (one entry per line):
    - `train/data/phishing.txt` — sourced from
      [Phishing.Database](https://github.com/Phishing-Database/Phishing.Database)
