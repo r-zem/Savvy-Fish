@@ -2,3 +2,5 @@ node_modules/
 *.log
 dist/
 train/data/url/cc-cache/
+.venv/
+.aider*
