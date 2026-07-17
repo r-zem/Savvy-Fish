@@ -2,7 +2,7 @@
 //
 // IMPORTANT: the "phishing" rows are SYNTHETIC lookalikes invented for testing
 // — they are not real, live malicious URLs. Phase 2 will plug in real labeled
-// feeds (PhishTank / OpenPhish for positives, Tranco top list for negatives).
+// feeds (train/data/phishing.txt for positives, Tranco top list for negatives).
 //
 // Punycode entries are real IDN encodings:
 //   xn--pypal-4ve   = pаypal  (Cyrillic а)   -> homoglyph of paypal

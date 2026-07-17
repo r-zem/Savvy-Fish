@@ -137,7 +137,7 @@ Le moteur court-circuite en tête d'`analyze()` si
 
 **La blocklist = union des flux, moins les domaines morts :**
 
-- `train/data/phishing.txt` (~391 k, PhishTank-like, hostnames nus) ;
+- `train/data/phishing.txt` (~391 k, source Phishing.Database, hostnames nus) ;
 - **toute liste `train/data/feeds-extra/*.txt`** (ajouts manuels : un hôte ou une
   URL par ligne, `#` = commentaire) — incluse d'office par l'alive-check (§8bis).
 

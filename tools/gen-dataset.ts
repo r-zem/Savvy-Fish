@@ -1,7 +1,7 @@
 // A small dnstwist-style generator: from a brand list it derives labeled squat
 // domains (positives) and emits legit domains (negatives). This bootstraps a
 // dataset offline; in production you REPLACE/AUGMENT this with real corpora —
-// PhishTank/OpenPhish for positives, the Tranco top list for negatives — by
+// train/data/phishing.txt for positives, the Tranco top list for negatives — by
 // dropping files in train/data/ (see train/README.md).
 //
 //   npx tsx tools/gen-dataset.ts > train/data/dataset.jsonl

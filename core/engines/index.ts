@@ -87,7 +87,7 @@ export function buildEngines(platform: Platform, deps: EngineDeps = {}): Engine[
       ),
     ); // Tâche 8 — CNN URL corroboratif
   }
-  // SeparatorSwapEngine désactivé : rappel 0 % sur PhishTank (corpus inadapté).
+  // SeparatorSwapEngine désactivé : rappel 0 % sur le corpus (corpus inadapté).
   // Réactiver quand un corpus université/hôpital sera disponible.
   // if (deps.legitDomains) {
   //   engines.push(new SeparatorSwapEngine(deps.legitDomains)); // Phase 2b

@@ -29,7 +29,10 @@ domain during training. So we split by **registrable domain** — every URL of a
 domain goes to one side only.
 
 1. Collect (one entry per line):
-   - `train/data/phishing.txt` — PhishTank (`online-valid.csv`) / OpenPhish.
+   - `train/data/phishing.txt` — sourced from
+     [Phishing.Database](https://github.com/Phishing-Database/Phishing.Database)
+     (continuously updated aggregated phishing feed), plus manual additions in
+     `train/data/feeds-extra/*.txt`.
    - `train/data/legit.txt` — **generated** by `tools/ingest-umbrella.ts` from the
      Cisco Umbrella top-1M (`train/data/cisco-top-1m.csv`, full DNS hostnames WITH
      subdomains) vetted against Tranco (`train/data/tranco.txt`), plus
@@ -71,8 +74,8 @@ This workflow removes both: disjoint domains, blocklist from train only, assets
 from train only. The number you get here is the one to trust.
 
 > Add brands to `core/brands.ts` first if you want the model to learn squats of
-> more than the seed set — the brand-distance features key off that list. On real
-> PhishTank data, many URLs imitate no brand in the list, which caps recall; the
+> more than the seed set — the brand-distance features key off that list. On the
+> real feed, many URLs imitate no brand in the list, which caps recall; the
 > feature-importance output tells you whether brand features or naturalness
 > features are carrying the model.
 
@@ -118,7 +121,7 @@ The CNN trains on the **TRAIN split** already produced by `split-corpus.ts`
 
 | file                            | content                                   | rows    |
 |---------------------------------|-------------------------------------------|---------|
-| `train/data/phishing.train.txt` | phishing hostnames (PhishTank)            | 311 339 |
+| `train/data/phishing.train.txt` | phishing hostnames (Phishing.Database)    | 311 339 |
 | `train/data/legit.train.txt`    | legit hostnames (Umbrella + union Tranco) | 557 259 |
 | `train/artifacts/feature-assets.json` | bigram assets — **reused, not rebuilt** | — |
 

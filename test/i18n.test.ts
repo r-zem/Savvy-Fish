@@ -66,7 +66,7 @@ describe("ui/i18n.js — UI localization", () => {
     // degrades EN to French (graceful), but keep them in sync when editing.
     const details = [
       "URL confirmée dans les flux connus (confirmation exacte k-anonymity)",
-      "URL ou hôte présent dans les flux de phishing/malware connus (PhishTank, OpenPhish, URLhaus)",
+      "URL ou hôte présent dans les flux de phishing/malware connus",
       "Le modèle estime cette adresse trompeuse",
       "L'adresse contient des identifiants avant « @ », une technique qui sert à déguiser la destination réelle",
       "L'adresse IP du site est écrite sous une forme déguisée",

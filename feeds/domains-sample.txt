@@ -1,6 +1,6 @@
 # SAMPLE domain-blocklist feed — SYNTHETIC entries, bare hosts (host-level).
 # Real sources (fetched in production):
 #   URLhaus:  https://urlhaus.abuse.ch/downloads/text/
-#   PhishTank: http://data.phishtank.com/data/online-valid.csv  (API key required)
+#   Phishing.Database: https://github.com/Phishing-Database/Phishing.Database
 account-security-check.info
 phish-login-portal.xyz

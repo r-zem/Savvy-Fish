@@ -2,7 +2,7 @@
 # Leak-free evaluation workflow on a real corpus.
 #
 # Prereqs: put your raw lists in train/data/
-#   train/data/phishing.txt   (phishing URLs, e.g. PhishTank/OpenPhish)
+#   train/data/phishing.txt   (phishing URLs, see train/README.md for the source)
 #   train/data/legit.txt      (legit domains, e.g. Tranco top list)
 #
 # Run from the project root:

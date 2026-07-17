@@ -244,8 +244,8 @@
     // engine detail lines (interstitial secondary line)
     "URL confirmée dans les flux connus (confirmation exacte k-anonymity)":
       "URL confirmed in the known feeds (exact k-anonymity match)",
-    "URL ou hôte présent dans les flux de phishing/malware connus (PhishTank, OpenPhish, URLhaus)":
-      "URL or host present in the known phishing/malware feeds (PhishTank, OpenPhish, URLhaus)",
+    "URL ou hôte présent dans les flux de phishing/malware connus":
+      "URL or host present in the known phishing/malware feeds",
     "Le modèle estime cette adresse trompeuse":
       "The model considers this address deceptive",
     "L'adresse contient des identifiants avant « @ », une technique qui sert à déguiser la destination réelle":

@@ -4,8 +4,9 @@ import { lookupKeys } from "../canonicalize.js";
 import { isKnownLegitDomain } from "../brands.js";
 
 /**
- * PHASE 2. Tests the visited URL against a Bloom filter built from
- * PhishTank / OpenPhish / URLhaus. Purely local: no network, no leak.
+ * PHASE 2. Tests the visited URL against a Bloom filter built from the
+ * project's phishing feed (train/data/phishing.txt, see train/README.md).
+ * Purely local: no network, no leak.
  *
  * A match is high-confidence, so it scores as a block. The ~0.1% Bloom
  * false-positive rate is the cost of zero network calls; the k-anonymity engine
@@ -34,7 +35,7 @@ export class BlocklistEngine implements Engine {
         severity: 0.95,
         weight: 0.95,
         detail:
-          "URL ou hôte présent dans les flux de phishing/malware connus (PhishTank, OpenPhish, URLhaus)",
+          "URL ou hôte présent dans les flux de phishing/malware connus",
       },
     ];
   }

@@ -118,7 +118,7 @@ async function main() {
   const lure = process.env.LURE === "0" ? null : new UrlLureEngine();
   const hasLure = lure !== null;
 
-  // SeparatorSwapEngine désactivé (rappel 0 % sur PhishTank — corpus inadapté).
+  // SeparatorSwapEngine désactivé (rappel 0 % sur le corpus — corpus inadapté).
   const legitDomains = loadLegitDomains(LEGIT_FILE);
   void legitDomains; // conservé pour réactivation future
   const separatorSwap: Engine | null = null;

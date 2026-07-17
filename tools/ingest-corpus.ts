@@ -1,7 +1,7 @@
 // Turn REAL corpora into the dataset the pipeline expects. Drop two files in
 // train/data/ and run this instead of gen-dataset.ts:
 //
-//   train/data/phishing.txt   one phishing URL per line   (PhishTank/OpenPhish)
+//   train/data/phishing.txt   one phishing URL per line   (see train/README.md)
 //   train/data/legit.txt      one legit domain per line    (Tranco top list)
 //
 //   npx tsx tools/ingest-corpus.ts            # uses both files as-is

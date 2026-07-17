@@ -327,7 +327,8 @@ fiches, justifications de permissions, notes aux relecteurs, checklist de public
 - Builders sur feed réel : jamais de `push(...spread)` / `Math.max(...spread)` (déborde la
   pile) — boucle `for..of`.
 
-## Résultats réels (corpus 2026-07 : 391k phishing PhishTank-like ; légit = Umbrella top-1M
+## Résultats réels (corpus 2026-07 : 391k phishing, source Phishing.Database
+(https://github.com/Phishing-Database/Phishing.Database) ; légit = Umbrella top-1M
 vetté Tranco + union Tranco en www. — 698k hostnames, 54-76 % AVEC sous-domaine ; test disjoint)
 - **HISTOIRE CRITIQUE (ne pas re-tomber dedans)** : l'ancien corpus légit (Tranco = registrables
   NUS, 0 % de sous-domaines vs 68 % côté phishing) faisait apprendre "sous-domaine ⇒ phishing" :
@@ -429,7 +430,7 @@ vetté Tranco + union Tranco en www. — 698k hostnames, 54-76 % AVEC sous-domai
    mémo verdict par host (moteurs host-level seulement — kanon reste par URL), parse CNN différé.
 6. (Optionnel) Réactiver `separator-swap` si corpus dédié dispo. Règle prête : préfixe avant le
    1er tiret ∈ `SUBDOMAIN_PREFIXES`, domaine swappé ∈ `legit.txt` complet, original non légitime.
-   Désactivé car rappel 0 % sur PhishTank (cible = universités/hôpitaux, absents du corpus).
+   Désactivé car rappel 0 % sur le corpus (cible = universités/hôpitaux, absents du corpus).
 7. **Réglages — suite** (la sous-vue Paramètres du popup EXISTE, cf. Fait ; **thème** FAIT et
    validé Firefox 2026-07-07 ; **sévérité/Protection** CÂBLÉE 2026-07-08, cf. Décisions
    « Sévérité utilisateur » — validation navigateur restante, avec la tâche 0).
@@ -509,7 +510,7 @@ vetté Tranco + union Tranco en www. — 698k hostnames, 54-76 % AVEC sous-domai
   les données, pas par le code).
 - **CNN défaut partout ✅** ; `EPOCHS=12` ✅ (plateau — ne pas pousser plus loin) ; LightGBM
   rétrogradé fallback opt-in ✅ ; seuil auto-recalé par `evaluate.py` ✅ ; analyse d'erreurs ✅.
-- **separator-swap codé puis DÉSACTIVÉ ✅** (rappel 0 % sur PhishTank — règle prête, tâche 6).
+- **separator-swap codé puis DÉSACTIVÉ ✅** (rappel 0 % sur le corpus — règle prête, tâche 6).
 - **Correctifs FP subdomain_brand ✅** (2026-07) : matrice populaire×indice + `PSEUDO_TLDS`
   élargie (A/B validé) + `popularDomains` filtré — FP block ~106→7, système inchangé.
 - **k-anonymity défaut prod ✅ + format binaire `kanon.bin` ✅** (2026-07-05 : 12,3 Mo JSON →
